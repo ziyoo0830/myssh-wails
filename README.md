@@ -127,9 +127,44 @@ $env:CC = "C:\mingw64\bin\gcc.exe"
 # 1. 打包前端
 node scripts/build-frontend.mjs
 
-# 2. 编译
-go build -ldflags "-H windowsgui -s -w" -o build/bin/MySSH-Wails.exe .
+# 2. 编译（-tags 不能少！）
+go build -tags "desktop,production" -ldflags "-H windowsgui -s -w" -o build/bin/MySSH-Wails.exe .
 ```
+
+或者直接双击 `build.cmd`。
+
+### ⚠️ 必须带 `-tags "desktop,production"`
+
+**这是最容易踩的坑。** 不带 tags 编译时，Wails 会用
+`internal/app/app_default_windows.go` 里的占位实现：
+
+```go
+//go:build !dev && !production && !bindings && windows
+func CreateApp(...) {
+    w32.MessageBox(0, "Wails applications will not build without the correct build tags...", "Error", ...)
+}
+```
+
+结果是：程序能启动、进程存活、但只弹出一个 **"Error" 对话框**，
+不是真正的界面。`wails.Run()` 还返回 nil，很难排查。
+
+## 资源占用实测
+
+同一台机器，同时只跑一个版本，稳定后采样：
+
+| | Electron 版 | Wails 版 |
+|---|---|---|
+| 可执行文件 | 200.4 MB | **11.7 MB** |
+| 进程数 | 4 | 7 |
+| 主进程 | 135.6 MB | 59.3 MB |
+| 渲染进程合计 | 235.2 MB | 325 MB |
+| **总内存** | **370.8 MB** | **384.2 MB** |
+
+**结论：Wails 版体积省 94%，但内存没有优势（略高 3.6%）。**
+
+原因：Wails 用的是系统 WebView2（Edge 内核），进程数反而比
+Electron 多（6 个 vs 3 个），单个渲染进程吃 137 MB。
+省下的只是"打包浏览器"的体积，不是运行时内存。
 
 ### 已知问题
 
@@ -139,7 +174,7 @@ go build -ldflags "-H windowsgui -s -w" -o build/bin/MySSH-Wails.exe .
 internal error: package "context" without types was imported
 ```
 
-绕过办法：直接用 `go build`（上面第 2 步）。
+绕过办法：直接用 `go build`（记得带 tags）。
 
 ## 和 Electron 版的对比
 
