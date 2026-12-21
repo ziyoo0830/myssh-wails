@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { useApp, init, getTerminal, applyTheme, applyPerformanceMode, openDialog } from './store.js';
+import { useApp, init, getTerminal, applyTheme, applyPerformanceMode } from './store.js';
 import Workarea from './components/Workarea.jsx';
 import StatusBar from './components/StatusBar.jsx';
 import DialogHost from './components/DialogHost.jsx';
@@ -51,22 +51,6 @@ export default function App() {
   useShortcuts();
   useEffect(() => {
     init();
-  }, []);
-  // 首次启动询问一次桌面通知权限（只问一次）
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (typeof window === 'undefined' || typeof window.Notification !== 'function') return;
-      let asked = '1';
-      try {
-        asked = localStorage.getItem('myssh.agentIntroShown') || '';
-      } catch {
-        /* 隐私模式下读不到存储，那就每次都问一次也无妨 */
-        asked = '';
-      }
-      if (asked === '1') return;
-      openDialog('notify-intro');
-    }, 2500);
-    return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
     const terminal = getTerminal();
