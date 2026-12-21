@@ -4,9 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MySSH</title>
+  <!--
+    esbuild 把 CSS 抽成独立文件（main.css），必须在这里显式引用，
+    否则所有样式都不会生效，界面会退化成无样式的裸 HTML。
+    xterm.css 是终端组件自己的样式，同样需要。
+  -->
+  <link rel="stylesheet" href="./xterm.css" />
+  <link rel="stylesheet" href="./main.css" />
 </head>
 <body>
   <div id="root"></div>
-  <script type="module" src="/src/main.jsx"></script>
+  <script type="module" src="./main.js"></script>
 </body>
 </html>

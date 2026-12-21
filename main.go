@@ -79,6 +79,14 @@ func main() {
 			WebviewUserDataPath:               webviewDataDir(),
 			WebviewBrowserPath:                "",
 			Theme:                             windows.SystemDefault,
+			/*
+			 * GPU 加速默认开着。终端应用其实不需要 GPU 合成，
+			 * 关掉能省一个 gpu-process（实测约 75 MB）。
+			 *
+			 * 用环境变量 MYSSH_NO_GPU=1 关闭，和 Electron 版
+			 * 的开关名字保持一致，方便两个版本对照。
+			 */
+			WebviewGpuIsDisabled: os.Getenv("MYSSH_NO_GPU") == "1",
 		},
 	})
 
