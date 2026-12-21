@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"myssh-wails/internal/sftp"
+	"myssh-wails/internal/ssh"
 )
 
 /*
@@ -33,8 +34,18 @@ func (a *App) sftpFor(paneID string) (*sftp.Client, error) {
 		return p.sftp, nil
 	}
 
-	// TODO: 等 internal/ssh 就绪后，从 p.client 取出底层 *ssh.Client 建 SFTP
-	return nil, fmt.Errorf("SSH 模块尚未接入")
+	// 从窗格已有的 SSH 连接建 SFTP 会话（复用同一条 TCP）
+	sshClient, ok := p.client.(*ssh.Client)
+	if !ok || sshClient == nil {
+		return nil, fmt.Errorf("窗格 %s 的连接类型异常", paneID)
+	}
+
+	c, err := sftp.NewClient(sshClient.SSH())
+	if err != nil {
+		return nil, fmt.Errorf("创建 SFTP 会话失败: %w", err)
+	}
+	p.sftp = c
+	return c, nil
 }
 
 // SftpList 列目录
