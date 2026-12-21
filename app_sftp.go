@@ -92,11 +92,15 @@ func (a *App) SftpUpload(p map[string]interface{}) error {
 		return err
 	}
 
-	_ = c
-	_ = localPath
-	_ = remotePath
-	// TODO: internal/sftp 的 Upload 方法还在迁移中
-	return fmt.Errorf("上传功能尚未实现（等待 internal/sftp/transfer.go 完成）")
+	/*
+	 * 用 Manager 走分块上传，进度通过事件推给前端。
+	 * 不把整个文件读进内存 —— 大文件会撑爆。
+	 */
+	mgr := sftp.NewManager(c, sftp.Options{Overwrite: true, CreateParent: true})
+	_, err = mgr.Upload(context.Background(), localPath, remotePath, func(p sftp.Progress) {
+		a.emitTransferProgress(paneID, "upload", remotePath, p.Transferred, p.Total)
+	})
+	return err
 }
 
 // SftpDownload 下载到本地
@@ -110,11 +114,11 @@ func (a *App) SftpDownload(p map[string]interface{}) error {
 		return err
 	}
 
-	_ = c
-	_ = remotePath
-	_ = localPath
-	// TODO: internal/sftp 的 Download 方法还在迁移中
-	return fmt.Errorf("下载功能尚未实现（等待 internal/sftp/transfer.go 完成）")
+	mgr := sftp.NewManager(c, sftp.Options{Overwrite: true})
+	_, err = mgr.Download(context.Background(), remotePath, localPath, func(p sftp.Progress) {
+		a.emitTransferProgress(paneID, "download", remotePath, p.Transferred, p.Total)
+	})
+	return err
 }
 
 /* emitTransferProgress 把传输进度推给前端 */

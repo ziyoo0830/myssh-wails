@@ -9,8 +9,14 @@ import '@xterm/xterm/css/xterm.css';
  * 拦截下来转给 Go 后端，组件代码一行都不用改。
  */
 import { installWailsBridge } from './lib/wails-bridge.js';
+import { installSocketShim } from './lib/wails-socket.js';
 
 installWailsBridge();
+/*
+ * 终端流也走 Wails 事件而不是 WebSocket，
+ * 这个 shim 让 terminal.js 的 WebSocket 调用照常工作。
+ */
+installSocketShim();
 
 import './styles.css';
 import './theme.css';

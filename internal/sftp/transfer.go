@@ -161,7 +161,14 @@ type jobState struct {
 }
 
 // NewManager 创建传输管理器。client 可以为 nil，之后再 SetClient。
-func NewManager(client *Client, opts Options) *Manager {
+//
+// opts 是可变参数：不传就用默认值（4MB 分块、4 路并发、覆盖已存在文件），
+// 这样最简单的接线写法 sftp.NewManager(client) 也能直接用。
+func NewManager(client *Client, options ...Options) *Manager {
+	var opts Options
+	if len(options) > 0 {
+		opts = options[0]
+	}
 	if opts.MaxConcurrent <= 0 {
 		opts.MaxConcurrent = defaultMaxConcurrent
 	}
@@ -418,11 +425,11 @@ func (m *Manager) run(ctx context.Context, js *jobState, fn ProgressFunc) {
 	// finish 内部由 sync.Once 保护，正常路径上这次调用是空操作。
 	defer func() {
 		if r := recover(); r != nil {
-			js.finish(Result{}, fmt.Errorf("传输内部错误：%v", r))
-			m.dispatch(m.progressOf(js, true), fn)
+			m.finishJob(js, Result{}, fmt.Errorf("传输内部错误：%v", r), fn)
 			return
 		}
-		js.finish(Result{}, nil)
+		// 已经正常收尾过就什么都不做（sync.Once 会保证幂等）。
+		m.finishJob(js, Result{}, nil, fn)
 	}()
 
 	// 排队阶段也要响应取消：用户点「取消」不该等前面的任务跑完。
@@ -430,8 +437,7 @@ func (m *Manager) run(ctx context.Context, js *jobState, fn ProgressFunc) {
 	case m.sem <- struct{}{}:
 		defer func() { <-m.sem }()
 	case <-ctx.Done():
-		js.fail(ErrCanceled)
-		m.dispatch(m.progressOf(js, true), fn)
+		m.finishJob(js, Result{}, ErrCanceled, fn)
 		return
 	}
 
@@ -439,8 +445,7 @@ func (m *Manager) run(ctx context.Context, js *jobState, fn ProgressFunc) {
 	client := m.client
 	m.mu.RUnlock()
 	if client == nil || !client.Connected() {
-		js.fail(ErrNoClient)
-		m.dispatch(m.progressOf(js, true), fn)
+		m.finishJob(js, Result{}, ErrNoClient, fn)
 		return
 	}
 
@@ -467,16 +472,29 @@ func (m *Manager) run(ctx context.Context, js *jobState, fn ProgressFunc) {
 	}
 
 	if err != nil {
-		js.fail(err)
-		m.dispatch(m.progressOf(js, true), fn)
+		m.finishJob(js, Result{}, err, fn)
 		return
 	}
 	result.JobID = js.id
 	result.Direction = js.direction
 	result.LocalPath = js.local
 	result.RemotePath = js.remote
-	js.succeed(result)
-	m.dispatch(m.progressOf(js, true), fn)
+	m.finishJob(js, result, nil, fn)
+}
+
+// finishJob 是任务的唯一收尾路径，顺序很关键：
+// 先落状态，再派发终态进度事件，最后才 finish（关闭 done）。
+//
+// 如果反过来先关 done，Handle.Wait 会在终态事件送达前就返回，
+// UI 侧「等上传完成再刷新目录」的写法就会漏掉最后一次进度更新。
+func (m *Manager) finishJob(js *jobState, r Result, err error, fn ProgressFunc) {
+	// once 保证整个收尾序列（落状态 -> 终态事件 -> 关闭 done）只跑一次：
+	// run() 的正常路径与 defer 兜底不会重复派发终态事件。
+	js.once.Do(func() {
+		js.settle(r, err)
+		m.dispatch(m.progressOf(js, true), fn)
+		close(js.done)
+	})
 }
 
 // doUpload：本地文件 -> 远端临时文件 -> 改名覆盖。
@@ -713,41 +731,31 @@ func (js *jobState) totalSize() int64 {
 	return js.total
 }
 
-func (js *jobState) succeed(r Result) {
-	js.finish(r, nil)
-}
-
-func (js *jobState) fail(err error) {
-	js.finish(Result{}, err)
-}
-
-// finish 只执行一次：落状态、记错误、关闭 done。
-func (js *jobState) finish(r Result, err error) {
-	js.once.Do(func() {
-		js.mu.Lock()
-		js.finished = time.Now()
-		js.result = r
-		js.err = err
-		switch {
-		case err == nil:
-			js.status = StatusDone
-		case errors.Is(err, ErrCanceled), errors.Is(err, context.Canceled):
-			js.status = StatusCanceled
-			js.err = ErrCanceled
-		default:
-			js.status = StatusFailed
-		}
-		if js.started.IsZero() {
-			js.started = js.finished
-		}
-		cancel := js.cancel
-		js.mu.Unlock()
-		if cancel != nil {
-			// 任务结束后释放派生 context，避免泄漏计时器。
-			cancel()
-		}
-		close(js.done)
-	})
+// settle 落最终状态、记录结果与错误，并释放任务自己的 context。
+// 调用方必须已持有 js.once，保证只执行一次。
+func (js *jobState) settle(r Result, err error) {
+	js.mu.Lock()
+	js.finished = time.Now()
+	js.result = r
+	js.err = err
+	switch {
+	case err == nil:
+		js.status = StatusDone
+	case errors.Is(err, ErrCanceled), errors.Is(err, context.Canceled):
+		js.status = StatusCanceled
+		js.err = ErrCanceled
+	default:
+		js.status = StatusFailed
+	}
+	if js.started.IsZero() {
+		js.started = js.finished
+	}
+	cancel := js.cancel
+	js.mu.Unlock()
+	if cancel != nil {
+		// 任务结束后释放派生 context，避免泄漏计时器。
+		cancel()
+	}
 }
 
 func (js *jobState) final() (Result, error) {

@@ -77,6 +77,30 @@ func (a *App) StopAgent(p map[string]interface{}) error {
 	return pane.writer([]byte{0x03}) // Ctrl+C
 }
 
+/*
+ * ReportAgentStatus 接收前端上报的 agent 状态。
+ *
+ * 前端在终端里解析 OSC 7501（或从画面推断），把结果报回来。
+ * 后端记下来，供 Ctrl+K 面板和状态推送使用。
+ */
+func (a *App) ReportAgentStatus(p map[string]interface{}) error {
+	paneID, _ := p["paneId"].(string)
+	state, _ := p["state"].(string)
+	kind, _ := p["kind"].(string)
+
+	a.mu.Lock()
+	pane := a.panes[paneID]
+	if pane != nil {
+		pane.state = state
+		if kind != "" {
+			pane.profile = kind
+		}
+	}
+	a.mu.Unlock()
+
+	return nil
+}
+
 /* ---------------- paneState 的辅助方法 ---------------- */
 
 /* agentProfile 返回这个窗格跑的是哪个 agent（从命令行识别） */
