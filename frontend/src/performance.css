@@ -1,0 +1,76 @@
+/*
+ * SecureCRT 风格性能模式
+ *
+ * 目标：像 SecureCRT 那样"敲键即出、滚动跟手"，不做任何视觉装饰。
+ *
+ * 具体做法：
+ *   1. 干掉所有 transition / animation —— 任何过渡都意味着"延迟感"
+ *   2. 干掉所有 backdrop-filter —— 毛玻璃是 GPU 大头，且会拖慢滚动
+ *   3. 干掉 box-shadow —— 大面积阴影每帧重绘很贵
+ *   4. 终端容器隔离合成层，避免整页重排
+ *
+ * 只在 html[data-performance='fast'] 时生效，
+ * 由 store 里的 settings.performanceMode 控制（默认开）。
+ */
+
+html[data-performance='fast'] *,
+html[data-performance='fast'] *::before,
+html[data-performance='fast'] *::after {
+  /*
+   * 用 !important 压过各个主题文件里的 transition。
+   * 这里不是在跟哪个具体规则打架，而是要求"任何元素都不许动画"。
+   */
+  transition: none !important;
+  animation: none !important;
+}
+
+html[data-performance='fast'] #sessionPanel,
+html[data-performance='fast'] #sidebarRail,
+html[data-performance='fast'] #tabbar,
+html[data-performance='fast'] #toolbar,
+html[data-performance='fast'] #statusbar,
+html[data-performance='fast'] .menu-dropdown,
+html[data-performance='fast'] .pane-actions,
+html[data-performance='fast'] .overlay .dialog,
+html[data-performance='fast'] .split-divider,
+html[data-performance='fast'] .term-host {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+/*
+ * 终端本身：让它独立成层，滚动和输出不触发整页重绘。
+ * contain: layout paint 把重排/重绘限制在终端内部。
+ */
+html[data-performance='fast'] .term-host,
+html[data-performance='fast'] .xterm {
+  contain: strict;
+  will-change: contents;
+}
+
+/*
+ * 终端画布禁用抗锯齿平滑，SecureCRT 是硬边像素字。
+ * xterm 用 canvas 渲染时，这里只影响 CSS 层的缩放插值。
+ */
+html[data-performance='fast'] .xterm-screen canvas {
+  image-rendering: pixelated;
+}
+
+/*
+ * 分隔条拖动：去掉拖拽时的高亮过渡，直接跟手。
+ */
+html[data-performance='fast'] .split-divider.dragging {
+  transition: none !important;
+}
+
+/*
+ * 悬停效果改成瞬时切换，避免鼠标划过时一串过渡排队执行。
+ */
+html[data-performance='fast'] .pane:hover .pane-actions,
+html[data-performance='fast'] .pane-actions:focus-within {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition: none !important;
+}

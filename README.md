@@ -20,7 +20,7 @@ Wails 用系统自带的 WebView2，不打包浏览器，理论上能省掉那 2
 |---|---|---|
 | 会话存储 | `internal/store` 50 KB | ✅ 完成，逐字节兼容 Electron 数据 |
 | SFTP | `internal/sftp` 43 KB | ✅ 完成，45 项真实服务器验证 |
-| agent 监控 | `internal/agent` 84 KB | ✅ 完成，OSC 分片解析已实测 |
+| ~~agent 监控~~ | ~~`internal/agent` 84 KB~~ | ❌ 已按需求整体移除（含 OSC 7501 上报、远程扫描） |
 | **SSH 连接** | `internal/ssh` | 🚧 **迁移中** |
 | ZMODEM | 前端 `zmodem.js` | ✅ 前端逻辑复用 |
 | 前端 UI | `frontend/src` 64 组件 | ✅ 打包通过 916 KB |
@@ -40,15 +40,13 @@ myssh-wails/
 ├── app.go               主 App（所有前端可调用的方法）
 ├── app_store.go         存储层接线
 ├── app_sftp.go          SFTP 接线
-├── app_agent.go         agent 状态
-├── app_agent_wire.go    OSC 监控接线
 ├── app_ssh.go           SSH 接线（占位，等模块）
 ├── app_stub.go          未完成模块的桩
 ├── internal/
 │   ├── ssh/             SSH 连接、PTY（迁移中）
 │   ├── sftp/            文件传输 ✅
 │   ├── store/           会话存储 ✅
-│   └── agent/           agent 状态监控 ✅
+│   └── zmodem/          ZMODEM 传输
 ├── frontend/
 │   ├── src/
 │   │   ├── main.jsx     入口（装桥接层）

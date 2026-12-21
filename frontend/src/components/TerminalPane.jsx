@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { TerminalSession } from '../lib/terminal.js';
 import {
   activatePane,
-  clearAgentNotice,
   closePane,
   confirm as confirmDialog,
   getState,
@@ -19,27 +18,6 @@ import Icon from './Icon.jsx';
 import { paneOrder } from '../store.js';
 import FindBar from './FindBar.jsx';
 import ZmodemDialog from './ZmodemDialog.jsx';
-import { lazyDialog } from './LazyDialog.jsx';
-
-/*
- * SFTP 面板懒加载。
- *
- * 它依赖 lib/sftp.js（约 9KB）和一堆文件操作逻辑，
- * 但用户绝大多数时候不打开 SFTP。切成独立 chunk 后，
- * 启动时不用解析这部分代码，打开时才加载。
- */
-const SftpPanel = lazyDialog(() => import('./SftpPanel.jsx'));
-import { STATE_LABEL } from '../lib/agent-detect.js';
-import { openSftp } from '../lib/sftp.js';
-
-/** 每个代理状态对应的图标，显示在窗格关闭按钮前面。 */
-const AGENT_ICON = {
-  idle: 'monitor',
-  working: 'bolt',
-  blocked: 'warning',
-  done: 'check',
-  unknown: 'info',
-};
 
 /** TUI 下右上角用英文单词，和终端/tmux 一致 */
 import { runAction } from '../lib/menu-actions.js';
@@ -56,7 +34,6 @@ function openShell(kind) {
 
 export default function TerminalPane({ tab, pane, active }) {
   const app = useApp();
-  const notice = app.agentNotices ? app.agentNotices[pane.id] : null;
   const hostRef = useRef(null);
   const sessionRef = useRef(null);
   const activeRef = useRef(active);
@@ -74,13 +51,6 @@ export default function TerminalPane({ tab, pane, active }) {
     const session = sessionRef.current;
     if (session && typeof session.applyScheme === 'function') session.applyScheme();
   }, [isTui]);
-
-  /* 提示条 25 秒后自动消失，避免一直挡着终端 */
-  useEffect(() => {
-    if (!notice) return undefined;
-    const timer = setTimeout(() => clearAgentNotice(pane.id), 25000);
-    return () => clearTimeout(timer);
-  }, [notice, pane.id]);
 
   useEffect(() => {
     activeRef.current = active;
@@ -179,7 +149,7 @@ export default function TerminalPane({ tab, pane, active }) {
     : String(pane.name || '').replace(/\s+—.*$/, '');
   return (
     <div
-      className={`pane${active ? ' focused' : ''}${pane.sftp && pane.sftp.open ? ' sftp-open' : ''}`}
+      className={`pane${active ? ' focused' : ''}`}
       data-pane-id={pane.id}
       onMouseDown={() => {
         if (tab.activePaneId !== pane.id || getState().activeTabId !== tab.id) {
@@ -200,8 +170,6 @@ export default function TerminalPane({ tab, pane, active }) {
             { label: '复制窗格', icon: 'chevronUp', action: () => splitPane(pane.id, 'column', { before: true }) },
             { label: '复制窗格', icon: 'chevronDown', action: () => splitPane(pane.id, 'column') },
             { sep: true },
-            // 传 pane：在哪个窗格上右键，就打开哪个窗格的 SFTP（不是"当前活动窗格"）
-            { label: 'SFTP窗口', icon: 'sftp', action: () => openSftp(pane) },
             { label: '复制', icon: 'copy', action: () => sessionRef.current && sessionRef.current.copySelection() },
             { label: '复制上下文', icon: 'fileText', action: () => sessionRef.current && sessionRef.current.copyContext() },
             { label: '粘贴', icon: 'paste', action: () => sessionRef.current && sessionRef.current.pasteClipboard() },
@@ -216,34 +184,6 @@ export default function TerminalPane({ tab, pane, active }) {
       }}
     >
       <div className="term-host" ref={hostRef} />
-      {notice && (
-        <div className={`pane-notice ${notice.kind || 'finished'}`} role="status">
-          <Icon
-            name={notice.kind === 'errored' ? 'close' : notice.kind === 'blocked' ? 'warning' : 'check'}
-          />
-          <div className="pane-notice-body">
-            <div className="pane-notice-text">{notice.text}</div>
-            {notice.detail ? <div className="pane-notice-detail">{notice.detail}</div> : null}
-          </div>
-          <button
-            type="button"
-            className="pane-notice-close"
-            aria-label="关闭提示"
-            onClick={(event) => {
-              event.stopPropagation();
-              clearAgentNotice(pane.id);
-            }}
-          >
-            ×
-          </button>
-        </div>
-      )}
-      {/* SFTP 面板挂在这个窗格上，大小和位置跟随窗格 */}
-      {/*
-       * 只在打开时才渲染 —— 这样懒加载才真的有意义。
-       * 之前是"总渲染、未打开时 hidden"，那样模块仍会被加载解析。
-       */}
-      {pane.sftp && pane.sftp.open ? <SftpPanel pane={pane} /> : null}
       <div
         className="pane-actions"
         role="toolbar"
@@ -258,24 +198,6 @@ export default function TerminalPane({ tab, pane, active }) {
         <span className="pane-host" title={hostLabel}>
           {hostLabel}
         </span>
-        {pane.session && pane.status === 'connected' && (() => {
-          const agentState = pane.agent && pane.agent.state;
-          const state = agentState && agentState !== 'idle' ? agentState : busy ? 'working' : 'idle';
-          const who = pane.agent && pane.agent.label ? `${pane.agent.label}：` : '';
-          const text = STATE_LABEL[state] || state;
-          return (
-            <>
-              <span className={`pane-agent ${state}`} title={who + text} aria-label={text}>
-                <Icon name={AGENT_ICON[state] || 'info'} />
-              </span>
-              {/*
-               * 不再写 working/done 这类文字：状态一在两个值之间跳，
-               * 文字宽度不同会让整行抖动，看着刺眼。图标本身就能表达状态。
-               * 时长也只在图标上通过 title 提示，不占版面。
-               */}
-            </>
-          );
-        })()}
         <span className="pane-action-sep" aria-hidden="true" />
         <button
           type="button"
@@ -294,6 +216,12 @@ export default function TerminalPane({ tab, pane, active }) {
                 : `确定关闭窗格 “${hostLabel}” 吗？`,
               danger: true,
               okLabel: '关闭',
+              /*
+               * 让确认弹窗居中在这个窗格里，而不是整窗中央。
+               * 从哪个窗格点的关闭，就在哪个窗格上问，
+               * 多窗格布局下不会让人分不清是哪一块要关。
+               */
+              anchor: event.currentTarget.closest('.pane'),
             });
             if (ok) closePane(pane.id);
           }}

@@ -720,12 +720,14 @@ html[data-theme='dark'] {
 .pane .pane-actions .pane-agent.done { color: #30d158; }
 .pane .pane-actions .pane-agent.unknown { color: var(--text-3); }
 
-/* 有代理状态徽标时，窗格工具条常驻显示，不用悬停 */
-.pane .pane-actions:has(.pane-agent) {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
+/*
+ * 窗格工具条（右上角的连接信息 + 状态）只在鼠标悬停时显示。
+ *
+ * 这里原本有一条 :has(.pane-agent) 规则强制常驻显示，
+ * 结果所有窗格的右上角都一直挂着，很干扰视线。
+ * 去掉之后回归 workspace.css 的 .pane:hover .pane-actions 行为：
+ * 鼠标移到哪个窗格，就只显示那个窗格的信息。
+ */
 
 /* 窗口按钮：固定显示在「代理」图标下面，不再只靠悬停 */
 
@@ -1683,5 +1685,4 @@ html[data-theme='dark'] {
   padding: 1px 5px;
   border-radius: 4px;
 }
-
 

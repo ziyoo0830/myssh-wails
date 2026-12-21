@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { useApp, activateTab, closeTab, tabAggregateAgent } from '../store.js';
-import { STATE_LABEL } from '../lib/agent-detect.js';
+import { useApp, activateTab, closeTab } from '../store.js';
 import '../workspace.css';
 
 export default function TabBar() {
@@ -29,19 +28,15 @@ export default function TabBar() {
     <div id="tabbar" role="tablist" aria-label="会话标签页" ref={barRef}>
       {s.tabs.map((tab) => {
         const active = tab.id === s.activeTabId;
-        const agent = tabAggregateAgent(tab);
         const activePane = tab.panes.find((p) => p.id === tab.activePaneId) || tab.panes[0];
-        const attention = agent && (agent.state === 'blocked' || agent.state === 'done');
         return (
           <div
             key={tab.id}
             role="tab"
             aria-selected={active}
             data-tab-id={tab.id}
-            className={`tab${active ? ' active' : ''}${
-              attention ? ` attention attention-${agent.state}` : ''
-            }`}
-            title={agent ? `${tab.title} · ${STATE_LABEL[agent.state] || agent.state}` : tab.title}
+            className={`tab${active ? ' active' : ''}`}
+            title={tab.title}
             onClick={() => activateTab(tab.id)}
             onMouseDown={(e) => {
               if (e.button === 1) {
@@ -58,14 +53,6 @@ export default function TabBar() {
             {tab.panes.length > 1 && (
               <span className="tab-split" title={`${tab.panes.length} 个窗格`}>
                 {tab.panes.length}
-              </span>
-            )}
-            {agent && (
-              <span
-                className={`tab-agent show ${agent.state}`}
-                title={`${agent.label || '代理'} · ${STATE_LABEL[agent.state] || agent.state}`}
-              >
-                {STATE_LABEL[agent.state] || agent.state}
               </span>
             )}
             <button

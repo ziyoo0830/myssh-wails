@@ -20,7 +20,11 @@ function plainMessage(message) {
 }
 
 export default function ConfirmDialog({ dialog }) {
-  const { title, message, danger, okLabel, cancelLabel } = dialog.props || {};
+  /*
+   * anchor 是可选的门窗元素（通常是窗格），传了就把弹窗居中在那个
+   * 元素里。关闭窗格这类操作从窗格内部触发，居中在窗格上更贴合上下文。
+   */
+  const { title, message, danger, okLabel, cancelLabel, anchor } = dialog.props || {};
   const okRef = useRef(null);
 
   useEffect(() => {
@@ -33,6 +37,7 @@ export default function ConfirmDialog({ dialog }) {
     <DialogShell
       title={title || '确认'}
       width={420}
+      anchor={anchor}
       onClose={() => resolve(false)}
       closeReason={false}
       onBackdrop={() => resolve(false)}

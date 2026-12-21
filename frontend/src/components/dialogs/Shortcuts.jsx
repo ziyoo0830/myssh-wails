@@ -11,7 +11,6 @@ const SHORTCUTS = [
   ['Ctrl+Shift+C / Ctrl+Shift+V', '复制 / 粘贴'],
   ['Ctrl+F', '在当前终端中查找'],
   ['Ctrl+Shift+F', '打开 / 关闭查找栏'],
-  ['Ctrl+Shift+S', '打开 SFTP 面板'],
   ['Ctrl+Shift+L', '开始 / 停止会话日志'],
   ['Ctrl+= / Ctrl+-', '放大 / 缩小终端字体'],
   ['F11', '切换全屏'],

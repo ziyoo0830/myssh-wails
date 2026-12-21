@@ -111,6 +111,9 @@ type Settings struct {
 	Theme string `json:"theme"`
 	// TUIPrompt 连接时是否注入 PS1（不改服务器文件）。
 	TUIPrompt bool `json:"tuiPrompt"`
+	// PerformanceMode 关掉所有界面动画和毛玻璃，让终端即时响应。
+	// 默认 true —— 终端工具首要需求是跟手。
+	PerformanceMode bool `json:"performanceMode"`
 	// Schema 设置结构版本，Electron 版当前是 6。
 	Schema Num `json:"schema"`
 
@@ -132,7 +135,8 @@ var settingsKnownKeys = map[string]bool{
 	"fontSize": true, "scheme": true, "showTree": true, "treeAutoHide": true,
 	"showToolbar": true, "showStatus": true, "dock": true, "notify": true,
 	"panelWidth": true, "menuCollapsed": true, "theme": true, "tuiPrompt": true,
-	"schema": true, "fontFamily": true, "scrollback": true, "paneLayout": true,
+		"performanceMode": true,
+		"schema": true, "fontFamily": true, "scrollback": true, "paneLayout": true,
 	"lastSessionId": true,
 }
 
@@ -151,6 +155,7 @@ func DefaultSettings() Settings {
 		MenuCollapsed: false,
 		Theme:         "system",
 		TUIPrompt:     false,
+		PerformanceMode: true,
 		Schema:        6,
 		FontFamily:    "Consolas",
 		Scrollback:    5000,
@@ -265,6 +270,9 @@ func ParseSettings(raw []byte) (Settings, error) {
 	if v, ok := m["tuiPrompt"]; ok {
 		s.TUIPrompt = truthy(v)
 	}
+	if v, ok := m["performanceMode"]; ok {
+		s.PerformanceMode = truthy(v)
+	}
 	if v, ok := m["schema"]; ok {
 		var n Num
 		if err := n.UnmarshalJSON(v); err == nil && n != 0 {
@@ -323,6 +331,7 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 		{"menuCollapsed", s.MenuCollapsed},
 		{"theme", s.Theme},
 		{"tuiPrompt", s.TUIPrompt},
+		{"performanceMode", s.PerformanceMode},
 		{"schema", s.Schema},
 	}
 	// omitempty 的扩展字段，有值才写

@@ -24,6 +24,11 @@ function loadSettings() {
     theme: 'system',
     // TUI 皮肤：连接时给本次会话注入 PS1（默认关闭，不改服务器文件）
     tuiPrompt: false,
+    /*
+     * 性能模式：关掉所有动画和毛玻璃，终端像 SecureCRT 一样即时响应。
+     * 默认开启 —— 终端工具的第一需求是跟手，不是好看。
+     */
+    performanceMode: true,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -78,6 +83,22 @@ export function applyTheme(theme) {
   document.documentElement.style.colorScheme = resolved;
 }
 
+/*
+ * 应用性能模式。
+ *
+ * 打开时给 <html> 加 data-performance="fast"，performance.css 里
+ * 据此关掉全部 transition / animation / backdrop-filter。
+ * 关掉时移除该属性，恢复各主题自带的过渡效果。
+ */
+export function applyPerformanceMode(enabled) {
+  if (typeof document === 'undefined') return;
+  if (enabled === false) {
+    document.documentElement.removeAttribute('data-performance');
+  } else {
+    document.documentElement.setAttribute('data-performance', 'fast');
+  }
+}
+
 export function setTheme(theme) {
   const next = THEMES.includes(theme) ? theme : 'system';
   setSettings({ theme: next });
@@ -118,30 +139,9 @@ let state = {
   dialogs: [],
   toasts: [],
   contextMenu: null,
-  /* 窗格内的 agent 提示条：paneId -> { kind, text, at } */
-  agentNotices: {},
-  /*
-   * 所有窗格里正在跑的 agent，key 是 paneId。
-   * 数据来源是终端里的 OSC 7501 上报（hermes 自己发的），不再远程扫描。
-   * Ctrl+K 面板直接读这里做汇总。
-   */
-  liveAgents: {},
-  /* 后台监控汇总：需要介入 / 正在干活 的数量，用于标题栏计数 */
-  agentSummary: { needs: 0, working: 0 },
   menuOpen: null,
   commandOpen: false,
   panelWidth: loadSettings().panelWidth || 260,
-  sftp: { open: false, path: '.', entries: [], selected: null, status: '未连接', loading: false },
-  remote: {
-    machineId: null,
-    watching: false,
-    agents: [],
-    machine: null,
-    hint: '',
-    selectedId: null,
-    feed: [],
-    feedStatus: '',
-  },
 };
 
 applyTheme();
@@ -203,62 +203,13 @@ export function toast(message) {
 }
 
 function updateTitle() {
-  let attention = 0;
-  for (const tab of state.tabs) {
-    for (const pane of tab.panes) {
-      if (pane.agent && (pane.agent.state === 'blocked' || pane.agent.state === 'done')) attention += 1;
-    }
-  }
-  // 后台监控汇总的「需要你」数量也算进去，取较大值避免重复计数
-  const needs = (state.agentSummary && state.agentSummary.needs) || 0;
-  if (needs > attention) attention = needs;
-  document.title = attention ? `(${attention}) MySSH` : 'MySSH';
-}
-
-/**
- * 某个窗格里的 agent 状态变了（来自终端 OSC 7501 上报）。
- *
- * 传 null 表示这个窗格里没有 agent 了（agent 退出 / state=clear）。
- * 这些数据只活在内存里，不落盘 —— 窗格关掉就没了，符合"直接用 CLI 跑"的语义。
- */
-export function setLiveAgent(paneId, agent) {
-  if (!paneId) return;
-  const next = { ...(state.liveAgents || {}) };
-  if (!agent) {
-    if (!next[paneId]) return;
-    delete next[paneId];
-  } else {
-    next[paneId] = { ...agent, paneId, at: Date.now() };
-  }
-  state = { ...state, liveAgents: next };
-  emit();
-  updateTitle();
-}
-
-/** 清掉某个窗格的 agent 记录（窗格关闭时调用）。 */
-export function clearLiveAgent(paneId) {
-  setLiveAgent(paneId, null);
-}
-
-/** 所有窗格里正在跑的 agent（Ctrl+K 面板用）。 */
-export function getLiveAgents() {
-  const map = state.liveAgents || {};
-  return Object.values(map).sort((a, b) => (b.at || 0) - (a.at || 0));
-}
-
-/** 后台监控把汇总写回来（用于标题栏计数） */
-export function setAgentSummary(summary) {
-  const next = { needs: 0, working: 0, ...(summary || {}) };
-  if (
-    state.agentSummary &&
-    state.agentSummary.needs === next.needs &&
-    state.agentSummary.working === next.working
-  ) {
-    return;
-  }
-  state = { ...state, agentSummary: next };
-  emit();
-  updateTitle();
+  /*
+   * 标题栏只显示固定名字。
+   *
+   * 之前会根据窗格里的 agent 状态加 "(N)" 前缀提醒有任务需要处理，
+   * agent 监控移除后就没有这个计数来源了，保留固定标题即可。
+   */
+  document.title = 'MySSH';
 }
 
 export function persistSettings() {
@@ -379,6 +330,38 @@ export function setSidePanel(panel) {
 /* ------------------------------------------------------------------ */
 /* sessions                                                            */
 /* ------------------------------------------------------------------ */
+
+/*
+ * 从后端拉取设置，覆盖 localStorage 里的值。
+ *
+ * 为什么需要：设置原本只存在 localStorage（Electron 版的做法），
+ * 但 Wails 版把设置落盘到 %APPDATA%\MySSH\data\settings.json。
+ * 如果只读 localStorage，用户在别处（或手动）改的设置永远不生效，
+ * 表现为"主题改了但界面没变"。
+ *
+ * 后端是权威来源：拉到就用，拉不到就沿用 localStorage 的旧值。
+ */
+async function loadSettingsFromBackend() {
+  try {
+    const res = await fetch('/api/settings');
+    if (!res.ok) return;
+    const remote = await res.json();
+    if (!remote || typeof remote !== 'object') return;
+    /*
+     * 只覆盖前端认识的字段，避免后端多出来的字段污染 state。
+     * scheme 例外：前端固定用 session.colorScheme 决定终端配色，
+     * 所以这里同样保留 traditional（和 loadSettings 的处理一致）。
+     */
+    const merged = { ...state.settings, ...remote };
+    if (!THEMES.includes(merged.theme)) merged.theme = state.settings.theme;
+    merged.scheme = 'traditional';
+    state = { ...state, settings: merged };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+    emit();
+  } catch {
+    /* 后端不可用：沿用 localStorage，不打扰用户 */
+  }
+}
 
 export async function loadSessions() {
   try {
@@ -546,14 +529,10 @@ function makePane(tab, session, opts = {}) {
       : null,
     // 空窗格：先显示欢迎页让用户挑会话
     pending: Boolean(opts.pending),
-    // 每个窗格独立的 SFTP 面板状态
-    sftp: { open: false, path: '.', entries: [], selected: null, status: '未连接', loading: false },
     paneId: opts.paneId || null,
-        name: opts.name || tab.title || (base ? tabName(base) : '新窗格'),
-    status: opts.status || 'connecting',
-    agent: null,
-    agentViewed: false,
-    logPath: null,
+      name: opts.name || tab.title || (base ? tabName(base) : '新窗格'),
+      status: opts.status || 'connecting',
+      logPath: null,
     size: { cols: 100, rows: 30 },
     connectedAt: 0,
     info: null,
@@ -668,14 +647,10 @@ export function activateTab(id) {
   state = {
     ...state,
     activeTabId: id,
-    tabs: state.tabs.map((t) => ({
-      ...t,
-      panes: t.panes.map((p) => ({ ...p, agentViewed: t.id === id && p.id === t.activePaneId })),
-    })),
+    tabs: state.tabs.map((t) => ({ ...t })),
   };
   emit();
   const terminal = getTerminal(tab.activePaneId);
-  if (terminal && terminal.markViewed) terminal.markViewed();
   updateTitle();
 }
 
@@ -686,17 +661,15 @@ export function activatePane(tabId, paneId) {
     ...state,
     activeTabId: tabId,
     tabs: state.tabs.map((t) => {
-      if (t.id !== tabId) return { ...t, panes: t.panes.map((p) => ({ ...p, agentViewed: false })) };
+      if (t.id !== tabId) return t;
       return {
         ...t,
         activePaneId: paneId,
-        panes: t.panes.map((p) => ({ ...p, agentViewed: p.id === paneId })),
       };
     }),
   };
   emit();
   const terminal = getTerminal(paneId);
-  if (terminal && terminal.markViewed) terminal.markViewed();
   updateTitle();
 }
 
@@ -862,24 +835,6 @@ export function updatePane(paneId, patch) {
   updateTitle();
 }
 
-/** 在某个窗格里弹一条 agent 提示（干完了 / 等你确认 / 出错）。 */
-export function showAgentNotice(paneId, notice) {
-  if (!paneId) return;
-  state = {
-    ...state,
-    agentNotices: { ...state.agentNotices, [paneId]: { ...notice, at: Date.now() } },
-  };
-  emit();
-}
-
-export function clearAgentNotice(paneId) {
-  if (!state.agentNotices[paneId]) return;
-  const next = { ...state.agentNotices };
-  delete next[paneId];
-  state = { ...state, agentNotices: next };
-  emit();
-}
-
 /** 找出所有跑着某个 tmux 会话的窗格。 */
 export function findPanesBySession(host, sessionName) {
   const out = [];
@@ -892,22 +847,6 @@ export function findPanesBySession(host, sessionName) {
   return out;
 }
 
-/** 找出所有跑着某个 agent 的窗格（会话名形如 hermes-agent2）。 */
-export function findPanesByAgent(host, agentName) {
-  const target = `hermes-${agentName}`;
-  const out = [];
-  for (const tab of state.tabs) {
-    for (const pane of tab.panes) {
-      const session = pane.session;
-      if (!session) continue;
-      if (session.host !== host) continue;
-      if (session.name !== target) continue;
-      out.push({ tab, pane });
-    }
-  }
-  return out;
-}
-
 export function updateTab(id, patch) {
   state = {
     ...state,
@@ -915,16 +854,6 @@ export function updateTab(id, patch) {
   };
   emit();
   updateTitle();
-}
-
-export function tabAggregateAgent(tab) {
-  const order = { blocked: 0, working: 1, done: 2, idle: 3 };
-  let best = null;
-  for (const pane of tab.panes) {
-    if (!pane.agent) continue;
-    if (!best || order[pane.agent.state] < order[best.state]) best = pane.agent;
-  }
-  return best;
 }
 
 export async function restorePanes() {
@@ -962,6 +891,7 @@ let initialized = false;
 export async function init() {
   if (initialized) return;
   initialized = true;
+  await loadSettingsFromBackend();
   await loadSessions();
   await restorePanes();
 }

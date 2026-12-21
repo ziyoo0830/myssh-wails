@@ -44,18 +44,11 @@ go run ./cmd/extratest
 | 原子写入 | ✅ |
 | 会话 ID 唯一 | ✅ `sess_mxwuw9fe5snwe9` |
 
-### agent 监控模块（8 项）
+### agent 监控模块（已移除）
 
-| 测试 | 结果 |
-|---|---|
-| 解析 working | ✅ |
-| 解析 blocked | ✅ |
-| 解析 idle | ✅ |
-| 分片解析收到上报 | ✅ |
-| 跨 chunk 解析 | ✅ 看到 1 字节 |
-| 状态机工作 | ✅ working |
-| KindFromApp | ✅ |
-| LabelFor | ✅ Hermes |
+agent 监控功能（`internal/agent` 包、`app_agent.go`、`app_agent_wire.go`、
+OSC 7501 解析、远程扫描接口）已按需求从后端整体删除，本节对应的 8 项测试
+随之作废，代码与测试均不再保留。
 
 ### 前端产物（6 项）
 
@@ -189,7 +182,7 @@ Electron 版测试全部通过，两版可共存。
 - ✅ PTY 终端（命令执行、resize）
 - ✅ SFTP 文件传输（上传/下载、内容一致）
 - ✅ 会话存储（与 Electron 版逐字节兼容）
-- ✅ agent 监控（OSC 解析、状态机、远程扫描）
+- ❌ agent 监控（已按需求整体移除）
 - ✅ 设置读写
 - ✅ 前端打包
 

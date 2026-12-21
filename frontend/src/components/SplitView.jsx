@@ -110,7 +110,14 @@ function SplitNode({ tab, node, tabActive }) {
   return (
     <div ref={ref} className={`split ${isRow ? 'row' : 'column'}`}>
       {node.children.map((child, index) => (
-        <React.Fragment key={child.id || child.paneId}>
+        /*
+         * key 必须稳定且唯一：
+         *   - 叶子用 paneId（窗格生命周期内不变）
+         *   - 分割节点用 split id
+         * 这样分裂/关闭窗格时，没变的窗格能复用原来的 DOM 和 React 实例，
+         * 不会被卸载重挂载（那会导致终端断开重连）。
+         */
+        <React.Fragment key={child.type === 'leaf' ? `leaf:${child.paneId}` : `split:${child.id}`}>
           {index > 0 && (
             <div
               className={`split-divider ${isRow ? 'v' : 'h'}${
@@ -149,8 +156,29 @@ function SplitNode({ tab, node, tabActive }) {
   );
 }
 
+/*
+ * 窗格树渲染入口。
+ *
+ * 之前这里直接 `return <Leaf>` 或 `return <SplitNode>`，
+ * 单窗格分裂时根组件类型从 Leaf 变成 SplitNode，React 会把整棵
+ * 子树卸载重建 —— 终端被 dispose 再 connect，表现为"复制窗格时
+ * 已连的窗格重连了"。
+ *
+ * 现在统一包一层固定结构，叶子始终是 <Leaf>、并且用 paneId 做 key，
+ * React 才能跨层级变化复用到原来的终端实例。
+ */
 export default function SplitView({ tab, node, tabActive }) {
   if (!node) return null;
-  if (node.type === 'leaf') return <Leaf tab={tab} node={node} tabActive={tabActive} />;
-  return <SplitNode tab={tab} node={node} tabActive={tabActive} />;
+  if (node.type === 'leaf') {
+    return (
+      <div className="split-root">
+        <Leaf key={`leaf:${node.paneId}`} tab={tab} node={node} tabActive={tabActive} />
+      </div>
+    );
+  }
+  return (
+    <div className="split-root">
+      <SplitNode key={`split:${node.id}`} tab={tab} node={node} tabActive={tabActive} />
+    </div>
+  );
 }

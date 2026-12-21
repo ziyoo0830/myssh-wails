@@ -17,7 +17,6 @@ const KnownHostsDialog = lazyDialog(() => import('./dialogs/KnownHosts.jsx'));
 const AboutDialog = lazyDialog(() => import('./dialogs/About.jsx'));
 const ShortcutsDialog = lazyDialog(() => import('./dialogs/Shortcuts.jsx'));
 const SettingsDialog = lazyDialog(() => import('./dialogs/Settings.jsx'));
-const AgentStatusDialog = lazyDialog(() => import('./dialogs/AgentStatus.jsx'));
 const DockHelpDialog = lazyDialog(() => import('./dialogs/DockHelp.jsx'));
 const NotifyIntroDialog = lazyDialog(() => import('./dialogs/NotifyIntro.jsx'));
 
@@ -68,10 +67,6 @@ export default function DialogHost() {
         break;
       case 'dock-help':
         items.push(<DockHelpDialog key={dialog.id} dialog={dialog} />);
-        break;
-      case 'agents':
-      case 'hermes':
-        items.push(<AgentStatusDialog key={dialog.id} dialog={dialog} />);
         break;
       case 'notify-intro':
         items.push(<NotifyIntroDialog key={dialog.id} dialog={dialog} />);

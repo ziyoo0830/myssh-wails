@@ -233,16 +233,6 @@ export class WailsSocket {
         app.SetPaneLogging({ id: this.paneId, enabled: msg.enabled }).catch(() => {});
         break;
 
-      case 'agent-status':
-        if (!this.paneId) return;
-        app.ReportAgentStatus({
-          paneId: this.paneId,
-          state: msg.state,
-          kind: msg.kind,
-          source: msg.source,
-        }).catch(() => {});
-        break;
-
       default:
         break;
     }

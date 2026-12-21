@@ -113,13 +113,12 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 			 * 表现为"新建/关闭窗格时整屏刷一遍"。
 			 */
 			a.pushTerminalDataSeq(id, d.Data, d.Seq, d.Replay)
-			// 喂给 agent 监控
-			a.mu.RLock()
-			st := a.panes[id]
-			a.mu.RUnlock()
-			if st != nil && st.monitor != nil {
-				st.monitor.Write(d.Data)
-			}
+			/*
+			 * 这里原来会把终端输出喂给 agent 监控器（OSC 7501 解析 + 状态机），
+			 * 用于向前端推送 agent-state 事件。
+			 * agent 监控功能已整体移除，终端数据现在只走上面那条推送，
+			 * 不再做任何解析，少一次加锁和一次字节流复制。
+			 */
 		},
 		OnEvent: func(ev ssh.PaneEvent) {
 			// 连接状态变化
@@ -136,7 +135,7 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 		return nil, err
 	}
 
-	// 记录到 App 的窗格表（agent 状态等还需要）
+	// 记录到 App 的窗格表（列窗格、调整大小、回放缓冲都要用它）
 	/*
 	 * 注意：createPaneInternal 由 CreatePane 在持锁状态下调用，
 	 * 这里绝不能再 a.mu.Lock() —— Go 的 Mutex 不可重入，会死锁。
@@ -147,7 +146,6 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 		Host:     cfg.Host,
 		Port:     cfg.Port,
 		Username: cfg.Username,
-		monitor:  a.newMonitor(id),
 	}
 	a.panes[id] = st
 
@@ -163,16 +161,11 @@ func (a *App) closePaneInternal(id string) {
 
 	/*
 	 * 由 ClosePane 在持锁状态下调用，这里不能再 Lock（会死锁）。
-	 * 先取出状态，释放连接这类慢操作放到解锁后做。
+	 * 连接与缓冲的回收已经在上面交给 Manager 了，这里只需要把窗格从表里摘掉。
+	 *
+	 * agent 监控移除后，窗格关闭时不再需要停掉监控器（原 st.monitor.Close()），
+	 * 少一个后台解析器要关，也就少了一处资源泄漏点。
 	 */
-	if st := a.panes[id]; st != nil {
-		if st.monitor != nil {
-			st.monitor.Close()
-		}
-		if st.sftp != nil {
-			st.sftp.Close()
-		}
-	}
 	delete(a.panes, id)
 }
 

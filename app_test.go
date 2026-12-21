@@ -87,31 +87,12 @@ func TestAppSettings(t *testing.T) {
 	t.Logf("原设置: %v", orig)
 }
 
-/* ---------- agent 接口 ---------- */
-
-func TestAppAgents(t *testing.T) {
-	app := newTestApp()
-
-	res, err := app.ListAgents()
-	if err != nil {
-		t.Fatalf("ListAgents 失败: %v", err)
-	}
-	t.Logf("ListAgents: %v", res)
-}
-
-func TestAppFleet(t *testing.T) {
-	app := newTestApp()
-
-	if testPass() == "" {
-		t.Skip("无密码，跳过")
-	}
-
-	res, err := app.ListFleetAgents()
-	if err != nil {
-		t.Fatalf("ListFleetAgents 失败: %v", err)
-	}
-	t.Logf("ListFleetAgents: %v", res)
-}
+/*
+ * 原 TestAppAgents / TestAppFleet / TestAppRemoteScan / TestAppProbeHermes
+ * 测的是 agent 监控接口（ListAgents / ListFleetAgents / ListLiveAgents /
+ * ProbeHermes）。这些接口连同 internal/agent 包一起移除了，
+ * 测试没有可断言的对象，所以一并删掉。
+ */
 
 /* ---------- 真实 SSH 窗格 ---------- */
 
@@ -204,29 +185,6 @@ func TestAppRealPane(t *testing.T) {
 	_ = status
 }
 
-/* ---------- 远程扫描 ---------- */
-
-func TestAppRemoteScan(t *testing.T) {
-	pass := testPass()
-	if pass == "" {
-		t.Skip("无密码，跳过")
-	}
-
-	data := store.LoadSessions()
-	if len(data.Sessions) == 0 {
-		t.Skip("无会话配置，跳过")
-	}
-
-	app := newTestApp()
-	host := data.Sessions[0].Host
-
-	res, err := app.ListLiveAgents(host)
-	if err != nil {
-		t.Fatalf("ListLiveAgents 失败: %v", err)
-	}
-	t.Logf("扫描 %s: %v", host, res)
-}
-
 /* ---------- 主机密钥 ---------- */
 
 func TestAppKnownHosts(t *testing.T) {
@@ -237,26 +195,4 @@ func TestAppKnownHosts(t *testing.T) {
 		t.Fatalf("ListKnownHosts 失败: %v", err)
 	}
 	t.Logf("已知主机: %v", res)
-}
-
-/* ---------- Hermes 诊断 ---------- */
-
-func TestAppProbeHermes(t *testing.T) {
-	if testPass() == "" {
-		t.Skip("无密码，跳过")
-	}
-
-	data := store.LoadSessions()
-	if len(data.Sessions) == 0 {
-		t.Skip("无会话配置，跳过")
-	}
-
-	app := newTestApp()
-	host := data.Sessions[0].Host
-
-	res, err := app.ProbeHermes(host)
-	if err != nil {
-		t.Fatalf("ProbeHermes 失败: %v", err)
-	}
-	t.Logf("Hermes 诊断: %v", res)
 }

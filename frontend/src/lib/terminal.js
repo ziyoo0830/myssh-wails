@@ -4,15 +4,11 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { CanvasAddon } from '@xterm/addon-canvas';
 import { themeOf } from './themes.js';
-import { detectScreen, applyTransition, labelFor, STATE_LABEL } from './agent-detect.js';
 import {
   getState,
   updateTab,
   toast,
   confirm as confirmDialog,
-  showAgentNotice,
-  setLiveAgent,
-  clearLiveAgent,
   hideContextMenu,
 } from '../store.js';
 
@@ -47,12 +43,6 @@ function defaultScrollback() {
   return 1200;
 }
 const OSC_AUTHORITY_MS = 30000;
-const SFTP_TIMEOUT_MS = 30000;
-
-/* Ctrl+V 智能粘贴：超过这个规模就写到服务器 /tmp，而不是往终端里刷 */
-const LARGE_PASTE_CHARS = 3000;
-const LARGE_PASTE_LINES = 40;
-const CLIP_CHUNK = 4 * 1024 * 1024;
 
 function base64FromBytes(bytes) {
   let binary = '';
@@ -185,15 +175,7 @@ export class TerminalSession {
     this.fitTimer = null;
     this.ro = null;
 
-    this.agent = initial.agent || null;
-    this.agentLabelOverride = '';
-    this.agentReportAt = 0;
-    this.agentViewed = Boolean(getState().activeTabId === this.id);
-    this.lastAgentKey = '';
     this.dynamicTitle = '';
-
-    this.sftpPending = new Map();
-    this.sftpSeq = 0;
 
     this.build();
   }
@@ -331,11 +313,6 @@ export class TerminalSession {
       }
     }
 
-    term.parser.registerOscHandler(7501, (data) => {
-      this.setAgentStatus(data);
-      return true;
-    });
-
     /*
      * OSC 52：远端程序（tmux、Neovim、htop 等）把文本写进本地剪贴板。
      *
@@ -372,17 +349,6 @@ export class TerminalSession {
 
     term.onData((data) => {
       if (this.zsession) return;
-      // Typing means the user is interacting: stop trusting a stale OSC
-      // report and let the live screen take over again.
-      if (this.agent && this.agent.source === 'osc') this.agentReportAt = 0;
-      /*
-       * 记录用户正在输入的命令行，用来认出他跑的是哪个 profile。
-       *
-       * 为什么需要这个：hermes 的 OSC 7501 只报 app=hermes，不带 profile 名，
-       * 所以 agent2 / agent3 在终端看来是一样的。但用户敲的是 `agent2`，
-       * 回车那一刻我们就知道这个窗格跑的是哪个 profile 了。
-       */
-      this._trackCommandLine(data);
       if (this.ws && this.ws.readyState === 1) this.send({ type: 'input', data });
     });
 
@@ -442,66 +408,6 @@ export class TerminalSession {
   /**
    * 记录用户正在输入的命令行，回车时判断是不是启动了 agent。
    *
-   * 为什么需要：hermes 的 OSC 7501 只报 app=hermes，不带 profile 名，
-   * 所以 agent2 / agent3 在终端看来完全一样。但用户敲的是 agent2，
-   * 回车那一刻就知道这个窗格跑的是哪个 profile 了。
-   *
-   * 只处理退格、回车这类简单编辑；方向键/历史记录会重置缓冲区（宁可不认，也不认错）。
-   */
-  _trackCommandLine(data) {
-    if (typeof data !== 'string') return;
-    if (this._cmdBuf === undefined) this._cmdBuf = '';
-
-    for (const ch of data) {
-      const code = ch.charCodeAt(0);
-      if (ch === '\r' || ch === '\n') {
-        this._onCommandSubmitted(this._cmdBuf);
-        this._cmdBuf = '';
-        continue;
-      }
-      if (ch === '\x7f' || ch === '\b') {
-        this._cmdBuf = this._cmdBuf.slice(0, -1);
-        continue;
-      }
-      if (ch === '\x03' || ch === '\x15') {
-        this._cmdBuf = '';
-        continue;
-      }
-      if (code < 32 && ch !== '\t') {
-        // 其它控制字符（方向键转义序列等）让缓冲区不可信，清掉
-        this._cmdBuf = '';
-        continue;
-      }
-      if (this._cmdBuf.length < 512) this._cmdBuf += ch;
-    }
-  }
-
-  /** 回车时调用：从命令里认出 agent 的 profile 名。 */
-  _onCommandSubmitted(cmd) {
-    const line = String(cmd || '').trim();
-    if (!line) return;
-    /*
-     * 支持这些写法：
-     *   agent2 / agent3 / hermes
-     *   ./agent2
-     *   ~/.local/bin/agent2
-     *   agent2 --resume xxx
-     *   hermes -p agent2
-     */
-    const first = line.split(/\s+/)[0];
-    const base = first.replace(/^.*\//, '');
-    if (/^(hermes|agent\d+)$/.test(base)) {
-      this.agentProfile = base;
-      this._notifyLiveAgent();
-      return;
-    }
-    const byFlag = line.match(/\s-p\s+([A-Za-z0-9_-]+)/);
-    if (/^hermes\b/.test(base) && byFlag) {
-      this.agentProfile = byFlag[1];
-      this._notifyLiveAgent();
-    }
-  }
-
   installZmodem() {
     const Z = typeof window !== 'undefined' ? window.Zmodem : null;
     this.Zmodem = Z;
@@ -640,9 +546,14 @@ export class TerminalSession {
     this._tuiPromptArmed = false;
     this._tuiPromptDone = false;
     this.term.reset();
-    this.writeLine(
-      `\x1b[1;33m正在${this.paneId ? '附加到' : '连接'} ${this.session.username}@${this.session.host}:${this.session.port} …\x1b[0m`
-    );
+    /*
+     * 不在这里写"正在连接 xxx"。
+     *
+     * 原来会在终端顶部打一行黄色提示，但窗格右上角的 pane-actions
+     * 已经显示主机和连接状态（鼠标悬停可见），这行是重复信息，
+     * 而且连接成功后它还会留在回滚区里干扰视线。
+     * 连接失败时下面的 reportError 仍会写出错误，不影响排错。
+     */
     this.setStatus('connecting');
     this.fit();
 
@@ -802,9 +713,6 @@ export class TerminalSession {
       case 'data':
         this.handleData(msg);
         break;
-      case 'agent':
-        this.applyServerAgent(msg);
-        break;
       case 'hostkey':
         this.handleHostKey(msg).catch(() => {});
         break;
@@ -833,9 +741,6 @@ export class TerminalSession {
           msg.enabled ? `会话日志已开启：${msg.path || this.logPath}` : '会话日志已停止'
         );
         break;
-      case 'sftp':
-        this.handleSftp(msg);
-        break;
       case 'shell-open':
         this.focus();
         break;
@@ -862,9 +767,7 @@ export class TerminalSession {
       }
     }
 
-    if (msg.agent) this.applyServerAgent(msg.agent);
-
-    if (msg.status === 'connected') {
+      if (msg.status === 'connected') {
       if (!this.connectedAt) this.connectedAt = Date.now();
       this.info = this.connectionInfo();
       this.setStatus('connected');
@@ -1030,100 +933,13 @@ export class TerminalSession {
     this.restart();
   }
 
-  /* ------------------------------------------------------------------ */
-  /* SFTP                                                               */
-  /* ------------------------------------------------------------------ */
-
-  sftpRequest(op, params = {}) {
-    return new Promise((resolve, reject) => {
-      if (!this.ws || this.ws.readyState !== 1) {
-        reject(new Error('当前标签页未连接'));
-        return;
-      }
-      const id = `sftp_${++this.sftpSeq}_${Date.now().toString(36)}`;
-      const timer = setTimeout(() => {
-        this.sftpPending.delete(id);
-        reject(new Error('SFTP 请求超时'));
-      }, SFTP_TIMEOUT_MS);
-      this.sftpPending.set(id, { resolve, reject, timer });
-      const sent = this.send({ type: 'sftp', ...params, op, id });
-      if (!sent) {
-        clearTimeout(timer);
-        this.sftpPending.delete(id);
-        reject(new Error('当前标签页未连接'));
-      }
-    });
-  }
-
-  handleSftp(msg) {
-    const pending = this.sftpPending.get(msg.id);
-    if (!pending) return;
-    this.sftpPending.delete(msg.id);
-    clearTimeout(pending.timer);
-    if (msg.ok) pending.resolve(msg);
-    else pending.reject(new Error(msg.error || 'SFTP 操作失败'));
-  }
-
-  _rejectPending(reason) {
-    const message = reason || '连接已关闭';
-    for (const pending of this.sftpPending.values()) {
-      clearTimeout(pending.timer);
-      try {
-        pending.reject(new Error(message));
-      } catch {
-        /* ignore */
-      }
-    }
-    this.sftpPending.clear();
-  }
-
-  sftpRealpath(path = '.') {
-    return this.sftpRequest('realpath', { path });
-  }
-
-  sftpList(path = '.') {
-    return this.sftpRequest('list', { path });
-  }
-
-  sftpDownload(path) {
-    return this.sftpRequest('download', { path });
-  }
-
-  sftpUpload(path, data) {
-    let payload = data;
-    if (typeof Blob !== 'undefined' && data instanceof Blob) {
-      return data
-        .arrayBuffer()
-        .then((buffer) =>
-          this.sftpRequest('upload', {
-            path,
-            data: this.bytesToBase64(new Uint8Array(buffer)),
-          })
-        );
-    }
-    if (data instanceof ArrayBuffer) {
-      payload = this.bytesToBase64(new Uint8Array(data));
-    } else if (ArrayBuffer.isView(data)) {
-      payload = this.bytesToBase64(
-        new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-      );
-    } else if (typeof data !== 'string') {
-      return Promise.reject(new Error('上传数据必须是 base64、ArrayBuffer、Uint8Array 或 Blob'));
-    }
-    return this.sftpRequest('upload', { path, data: payload });
-  }
-
-  sftpMkdir(path) {
-    return this.sftpRequest('mkdir', { path });
-  }
-
-  sftpRemove(path) {
-    return this.sftpRequest('remove', { path });
-  }
-
-  sftpRename(from, to) {
-    return this.sftpRequest('rename', { from, to });
-  }
+  /*
+   * 连接关闭 / 重置时调用，用来 reject 所有等待中的请求。
+   *
+   * SFTP 移除后已经没有挂起请求了，但这个方法在关闭、重连、
+   * dispose 等路径上都还调用着，保留空实现避免改动扩散到那些地方。
+   */
+  _rejectPending() {}
 
   /* ------------------------------------------------------------------ */
   /* agent detection                                                     */
@@ -1149,317 +965,13 @@ export class TerminalSession {
    *
    * 这是 agent 自己上报的，比猜终端画面准得多 —— 不再需要 capture-pane。
    */
-  setAgentStatus(payload) {
-    const info = {};
-    for (const part of String(payload || '').split(':')) {
-      const idx = part.indexOf('=');
-      if (idx > 0) info[part.slice(0, idx)] = part.slice(idx + 1);
-    }
-
-    // state=clear：agent 退出，把自己在终端上留下的记录抹掉
-    if (info.state === 'clear') {
-      this.agentReportAt = 0;
-      if (this.agent && this.agent.source === 'osc') this.applyAgent({ kind: '', state: 'unknown' });
-      return;
-    }
-
-    /*
-     * hermes 用的状态名是 error，我们内部叫 errored。
-     * 其它（idle/working/done/blocked）一致。
-     */
-    const rawState = info.state || 'working';
-    const state = rawState === 'error' ? 'errored' : rawState;
-    /*
-     * 注意：info.app 是 "hermes" 这类程序名，不是 agent 类型。
-     * 以前把它当 kind 用，结果标签显示成 "hermes"。这里按 app 映射成 kind。
-     */
-    const app = info.app || 'hermes';
-    const kind = labelFor(app) ? app : 'hermes';
-    // msg 是 base64，解码后当提示文字
-    let message = '';
-    if (info.msg) {
-      try {
-        const binary = atob(info.msg);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-        message = new TextDecoder('utf-8').decode(bytes);
-      } catch {
-        /* base64 坏了就当没有 */
-      }
-    }
-    this.agentReportAt = Date.now();
-    /*
-     * 状态防抖：hermes 在工具调用之间会频繁上报 working ↔ done，
-     * 每次切换都会让右上角图标和整个窗格重渲染，看着在闪。
-     *
-     * 规则：
-     *   - 状态没变：直接忽略（连 applyAgent 都不进）
-     *   - 变成 working：立即生效（干活要马上看到）
-     *   - working → done：等一小会儿确认真的停了，否则不上报
-     *   - 其它状态：立即生效
-     */
-    const prev = this.agent ? this.agent.state : '';
-    /*
-     * 重复上报同一状态：忽略。
-     * 但如果状态是 working，还得顺手取消挂起的 done ——
-     * 否则 working→done(挂起)→working 会让那个 done 定时器到点后
-     * 发现 agent 还是 working 就跳过，看似没问题，
-     * 可万一下次真完成了，残留的定时器会误判。这里主动清掉更安全。
-     */
-    if (prev === state) {
-      if (state === 'working') clearTimeout(this._doneSettle);
-      return;
-    }
-    if (state === 'done' && prev === 'working') {
-      clearTimeout(this._doneSettle);
-      this._doneSettle = setTimeout(() => {
-        if (this.disposed || !this.agent || this.agent.state !== 'working') return;
-        this.applyAgent({
-          kind,
-          label: labelFor(kind) || kind,
-          state: 'done',
-          source: 'osc',
-          message,
-          evidence: info.kind ? { ruleId: `osc7501:${info.kind}`, lines: [] } : null,
-        });
-      }, 1200);
-      return;
-    }
-    // 状态又变回 working 了：取消挂起的 done
-    clearTimeout(this._doneSettle);
-    this.applyAgent({
-      kind,
-      label: labelFor(kind) || kind,
-      state,
-      source: 'osc',
-      message,
-      // blocked 时 hermes 会带 kind（permission/question/auth），用来提示"在等你什么"
-      evidence: info.kind ? { ruleId: `osc7501:${info.kind}`, lines: [] } : null,
-    });
-  }
-
-  setAgentState(state, app, source = 'osc', msg = '') {
-    this.applyAgent({
-      kind: app,
-      label: labelFor(app) || app,
-      state,
-      source,
-      message: msg,
-      evidence: null,
-    });
-  }
-
-  applyServerAgent(agent) {
-    if (!agent) return;
-    const kind = agent.kind || agent.app || 'agent';
-    this.applyAgent({
-      kind,
-      label: agent.label || labelFor(kind) || 'Agent',
-      state: agent.state || 'unknown',
-      source: agent.source || 'server',
-      message: agent.message || agent.msg || '',
-      evidence: agent.evidence || null,
-    });
-  }
-
-  applyAgent(agent) {
-    const state = agent.state || 'unknown';
-    const hadAgent = Boolean(this.agent);
-    if (agent.kind && this.agent && this.agent.kind !== agent.kind) this.agentLabelOverride = '';
-
-    if (!agent.kind || state === 'unknown') {
-      this.agent = null;
-      this.agentViewed = this._isActive();
-      this._update({ agent: null, agentViewed: this.agentViewed });
-      // 窗格里没有 agent 了：从汇总里摘掉
-      if (this.paneId) clearLiveAgent(this.paneId);
-      if (hadAgent && this.lastAgentKey !== 'unknown') {
-        this.lastAgentKey = 'unknown';
-        this.send({ type: 'agent-status', state: 'unknown', kind: '', source: 'screen' });
-      }
-      return;
-    }
-
-    this.agentViewed = this._isActive();
-    this.agent = {
-      kind: agent.kind,
-      label: this.agentLabelOverride || agent.label || labelFor(agent.kind) || agent.kind,
-      state,
-      stateLabel: STATE_LABEL[state] || state,
-      source: agent.source || 'screen',
-      message: agent.message || '',
-      evidence: agent.evidence || null,
-      at: Date.now(),
-    };
-    this._update({ agent: this.agent, agentViewed: this.agentViewed });
-
-    /*
-     * 汇总到 store，供 Ctrl+K 面板读取。
-     * 只有 OSC 上报的才算数 —— 那是 agent 自己说的；
-     * 屏幕猜测的状态不往汇总里塞，避免面板里出现假数据。
-     */
-    if (this.agent.source === 'osc') this._notifyLiveAgent();
-
-    const key = `${state}:${this.agent.kind}:${this.agent.source}:${
-      this.agent.evidence && this.agent.evidence.ruleId ? this.agent.evidence.ruleId : ''
-    }`;
-    if (key !== this.lastAgentKey) {
-      const prevState = this.lastAgentKey ? this.lastAgentKey.split(':')[0] : '';
-      this.lastAgentKey = key;
-      this.sendAgentStatus();
-      /*
-       * 状态跃迁时在本窗格底部弹一条浮条。
-       * 只有 OSC 7501 上报的跃迁才提示（source === 'osc'）—— 那是 agent
-       * 自己说的，可信；屏幕猜测的跃迁提示多了会烦人。
-       *
-       * working → done：干完了，最值得提示
-       * → blocked：在等你确认
-       * → errored：出错了
-       */
-      if (this.agent.source === 'osc' && prevState !== state) {
-        const name = this.agent.label || this.agent.kind;
-        if (state === 'done' && prevState === 'working') {
-          this._paneNotice('finished', `${name} 干完了`, this.agent.message || '');
-          /*
-           * done 是个「瞬时」状态：用户看到"已完成"之后应该回到空闲。
-           * 保留 done 一会儿（30 秒）再转 idle，否则状态点一闪就没了。
-           */
-          clearTimeout(this._doneTimer);
-          this._doneTimer = setTimeout(() => {
-            if (this.disposed || !this.agent || this.agent.state !== 'done') return;
-            this.applyAgent({ ...this.agent, state: 'idle' });
-          }, 30000);
-        } else if (state === 'blocked') {
-          this._paneNotice('blocked', `${name} 在等你确认`, this.agent.message || '');
-        } else if (state === 'errored') {
-          this._paneNotice('errored', `${name} 出错了`, this.agent.message || '');
-        }
-      }
-    }
-  }
-
-  /**
-   * 把当前 agent 状态推到 store，供 Ctrl+K 表格汇总。
+  /*
+   * agent 状态相关方法已整体移除。
    *
-   * 两条数据来源合并：
-   *   - 状态：OSC 7501（agent 自己报的，最准）
-   *   - profile 名：用户敲的命令（因为 OSC 不带 profile）
-   *
-   * 两者都没有就不推 —— 面板里不会出现没意义的行。
+   * 原来这里有一套 OSC 7501 解析 + 终端画面推断，用来判断远程 agent
+   * 是工作中 / 等你确认 / 干完了，并推到侧栏和标题栏。
+   * 移除后终端只负责连接、输入输出、ZMODEM、查找、复制上下文。
    */
-  _notifyLiveAgent() {
-    if (!this.paneId) return;
-    const profile = this.agentProfile || '';
-    const state = this.agent ? this.agent.state : '';
-    // 既没状态也没 profile 名，就不占表格一行
-    if (!profile && !state) {
-      clearLiveAgent(this.paneId);
-      return;
-    }
-    setLiveAgent(this.paneId, {
-      profile: profile || this.agent.kind || 'hermes',
-      label: profile || (this.agent && this.agent.label) || 'hermes',
-      state: state || 'idle',
-      stateLabel: STATE_LABEL[state] || state || '空闲',
-      message: (this.agent && this.agent.message) || '',
-      host: (this.session && this.session.host) || '',
-      username: (this.session && this.session.username) || '',
-      paneName: (this.session && this.session.name) || '',
-      paneId: this.paneId,
-    });
-  }
-
-  /** 在当前窗格底部弹一条可关闭的提示浮条。 */
-  _paneNotice(kind, text, detail) {
-    try {
-      if (typeof this.onNotice === 'function') {
-        this.onNotice({ kind, text, detail });
-        return;
-      }
-      // 没有回调就直接写进 store（store 的 notice 是按 paneId 存的）
-      if (typeof this.paneId === 'string' && this.paneId) {
-        showAgentNotice(this.paneId, { kind, text, detail });
-      }
-    } catch {
-      /* 提示失败不影响终端 */
-    }
-  }
-
-  sendAgentStatus() {
-    if (!this.agent) return;
-    this.send({
-      type: 'agent-status',
-      state: this.agent.state,
-      kind: this.agent.kind,
-      label: this.agent.label,
-      source: this.agent.source,
-      message: this.agent.message,
-      evidence: this.agent.evidence
-        ? {
-            ruleId: this.agent.evidence.ruleId,
-            lines: (this.agent.evidence.lines || []).slice(-4),
-          }
-        : null,
-    });
-  }
-
-  setAgentLabel(label) {
-    const next = String(label || '').trim();
-    if (!this.agent || !next) return false;
-    this.agentLabelOverride = next;
-    this.agent = { ...this.agent, label: next };
-    this._update({ agent: this.agent });
-    this.sendAgentStatus();
-    return true;
-  }
-
-  markViewed() {
-    this.agentViewed = true;
-    this._update({ agentViewed: true });
-    if (this.agent && this.agent.state === 'done') {
-      this.applyAgent({
-        ...this.agent,
-        state: 'idle',
-        source: 'view',
-        evidence: { ruleId: 'viewed', lines: [] },
-      });
-    }
-  }
-
-  scheduleDetect() {
-    if (this.detectTimer || this.disposed) return;
-    this.detectTimer = setTimeout(() => {
-      this.detectTimer = null;
-      this.detectAgent();
-    }, 700);
-  }
-
-  detectAgent() {
-    if (!this.term || this.disposed) return;
-    const now = Date.now();
-    // An OSC 7501 report from the agent (Herdr integration style) wins over
-    // screen reading for a while, mirroring Herdr's behaviour.
-    if (this.agent && this.agent.source === 'osc' && now - this.agentReportAt < OSC_AUTHORITY_MS) {
-      return;
-    }
-
-    const viewed = this._isActive();
-    this.agentViewed = viewed;
-    const res = detectScreen({
-      lines: this.readBottomLines(),
-      title: this.dynamicTitle || '',
-      prevKind: this.agent ? this.agent.kind : '',
-      now,
-    });
-    if (!res) {
-      if (this.agent && this.agent.source === 'screen') {
-        this.applyAgent({ kind: '', state: 'unknown' });
-      }
-      return;
-    }
-    const next = applyTransition(this.agent ? this.agent.state : '', res, { viewed });
-    this.applyAgent({ ...next, source: 'screen' });
-  }
 
   readBottomLines(count = 60) {
     if (!this.term) return [];
@@ -2162,134 +1674,15 @@ export class TerminalSession {
   }
 
   /*
-   * Ctrl+V 智能粘贴：
-   *   - 剪贴板是文件 → 上传到服务器 /tmp，并把远端路径打进终端
-   *   - 剪贴板是普通文字 → 直接粘贴
-   *   - 剪贴板是很长的文字 → 存成服务器 /tmp 下的 .txt，并提示路径（避免刷屏）
+   * Ctrl+V 粘贴。
+   *
+   * 原来这里会根据剪贴板内容分流（文件上传到远端 /tmp、超长文本落成
+   * 远端 .txt 文件）。那两条分支依赖 SFTP 和 Electron 的 preload 桥
+   * （window.__mysshClip），Wails 版两者都没有，所以在 Wails 下它们
+   * 本来就走不到，只剩普通文字粘贴。SFTP 移除后直接统一成粘贴。
    */
   async smartPaste() {
-    const clip = typeof window !== 'undefined' ? window.__mysshClip : null;
-    if (!clip || !clip.active) {
-      await this.pasteClipboard();
-      return;
-    }
-    let data;
-    try {
-      data = await clip.read();
-    } catch {
-      await this.pasteClipboard();
-      return;
-    }
-    const files = (data && data.files) || [];
-    if (files.length) {
-      await this.uploadClipboardFiles(files);
-      return;
-    }
-    const text = (data && data.text) || '';
-    if (!text.trim()) return;
-    const lines = text.split('\n').length;
-    if (text.length > LARGE_PASTE_CHARS || lines > LARGE_PASTE_LINES) {
-      await this.saveClipboardText(text, lines);
-      return;
-    }
-    if (this.term && !this.disposed) this.term.paste(text);
-  }
-
-  async uploadClipboardFiles(files) {
-    const uploaded = [];
-    for (const file of files) {
-      try {
-        const target = await this.uploadLocalFileToTmp(file);
-        uploaded.push(target);
-        this._notify(`已上传 ${file.name} → ${target}`);
-      } catch (err) {
-        this._notify(`上传 ${file.name} 失败：${err.message}`);
-      }
-    }
-    if (!uploaded.length) return;
-    this.writeLine(`\x1b[36m[已上传到服务器] ${uploaded.join('  ')}\x1b[0m`);
-    /*
-     * 贴在输入行前面加 # 当注释，然后自动回车把它执行掉：
-     * 注释不会运行任何东西，回显出来当记录，用户拿到一个干净的提示符。
-     */
-    this.pasteAsComment(`# ${uploaded.join(' ')}`);
-  }
-
-  /** 把本地文件分块传到服务器 /tmp，返回远端路径 */
-  async uploadLocalFileToTmp(file) {
-    const clip = window.__mysshClip;
-    const listing = await this.sftpRequest('list', { path: '/tmp' }).catch(() => null);
-    const taken = new Set(((listing && listing.entries) || []).map((e) => e.name));
-    let target = `/tmp/${file.name}`;
-    let n = 1;
-    while (taken.has(target.slice(5))) target = `/tmp/${n++}-${file.name}`;
-
-    const uploadId = `clip_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    await this.sftpRequest('write-open', { path: target, uploadId });
-    try {
-      let offset = 0;
-      for (;;) {
-        const chunk = await clip.readChunk(file.path, offset, CLIP_CHUNK);
-        if (!chunk || !chunk.ok) throw new Error((chunk && chunk.error) || '读取本地文件失败');
-        if (chunk.read > 0) await this.sftpRequest('write-chunk', { uploadId, data: chunk.data });
-        offset += chunk.read;
-        if (chunk.eof || chunk.read === 0) break;
-      }
-      await this.sftpRequest('write-close', { uploadId });
-      return target;
-    } catch (err) {
-      await this.sftpRequest('write-close', { uploadId }).catch(() => {});
-      throw err;
-    }
-  }
-
-  /** 大段文字写成服务器 /tmp 下的 txt，只在终端里给出说明和路径 */
-  async saveClipboardText(text, lines) {
-    const name = `paste-${Date.now().toString(36)}.txt`;
-    const target = `/tmp/${name}`;
-    const uploadId = `paste_${Date.now().toString(36)}`;
-    const bytes = new TextEncoder().encode(text);
-    await this.sftpRequest('write-open', { path: target, uploadId });
-    try {
-      for (let i = 0; i < bytes.length; i += CLIP_CHUNK) {
-        const slice = bytes.subarray(i, i + CLIP_CHUNK);
-        await this.sftpRequest('write-chunk', { uploadId, data: base64FromBytes(slice) });
-      }
-      await this.sftpRequest('write-close', { uploadId });
-    } catch (err) {
-      await this.sftpRequest('write-close', { uploadId }).catch(() => {});
-      this._notify(`保存大段文字失败：${err.message}`);
-      return;
-    }
-    const note = `[已把 ${lines} 行文字保存到服务器 ${target}]`;
-    this.writeLine(`\x1b[36m${note}\x1b[0m`);
-    this._notify(`大段文字已保存到 ${target}`);
-    // 同样加注释前缀，并自动回车，把提示符还给用户
-    this.pasteAsComment(`# ${target}`);
-  }
-
-  /**
-   * 把一行注释贴到输入行并自动回车：
-   * shell 把 # 开头的整行当注释，不会有任何副作用，
-   * 回显留在屏幕当记录，用户直接得到一个新的提示符。
-   */
-  pasteAsComment(line) {
-    if (!this.term || this.disposed) return;
-    /*
-     * agent 的 TUI 输入框不认 # 注释：自动回车会把整行当成消息发过去，
-     * 所以这类窗格只在屏幕上留一行说明，不往远端发任何东西。
-     */
-    const name = String((this.session && this.session.name) || '');
-    if (/^hermes-/.test(name)) {
-      // 不写进终端画面：TUI 会重绘，写进去只会把画面搞乱
-      this._notify(`文件在服务器 ${line.replace(/^#\s*/, '')}（agent 窗格不自动发送）`);
-      return;
-    }
-    this.term.paste(line);
-    setTimeout(() => {
-      if (this.disposed) return;
-      this.send({ type: 'input', data: '\r' });
-    }, 120);
+    await this.pasteClipboard();
   }
 
   selectAll() {

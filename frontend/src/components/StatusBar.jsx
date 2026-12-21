@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { activePane, useApp } from '../store.js';
-import { STATE_LABEL } from '../lib/agent-detect.js';
 import WindowControls from './WindowControls.jsx';
 
 const STATUS_LABEL = {
@@ -35,7 +34,6 @@ export default function StatusBar() {
     return () => clearInterval(timer);
   }, []);
   const status = pane ? pane.status : 'idle';
-  const agent = pane && pane.agent;
   const tab = pane ? s.tabs.find((t) => t.id === pane.tabId) : null;
   return (
     <footer id="statusbar" aria-label="连接状态">
@@ -48,16 +46,6 @@ export default function StatusBar() {
       </span>
       <span className="status-seg" id="stHost">
         {pane ? `${pane.session.username}@${pane.session.host}:${pane.session.port}` : '—'}
-      </span>
-      <span
-        className={`status-seg agent ${agent ? agent.state : 'empty'}`}
-        id="stAgent"
-        title={agent ? agent.label : '未检测到代理'}
-      >
-        {agent && <i className="agent-pill-dot" aria-hidden="true" />}
-        <span>
-          {agent ? `${agent.label} · ${STATE_LABEL[agent.state] || agent.state}` : '—'}
-        </span>
       </span>
       <span className="status-seg" id="stProto" title={pane && pane.info ? pane.info.serverVersion : 'SSH-2.0'}>
         SSH2

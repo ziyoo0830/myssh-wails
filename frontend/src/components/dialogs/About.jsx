@@ -26,7 +26,7 @@ export default function AboutDialog({ dialog }) {
         <div className="about-version">版本 1.0.0 · Web 版 SSH 终端</div>
       </div>
       <div className="about-copy">
-        <p>后端：Node.js + ssh2（真实 SSH2 协议、PTY、SFTP、主机密钥 TOFU）。</p>
+        <p>后端：Go + x/crypto/ssh（真实 SSH2 协议、PTY、主机密钥 TOFU）。</p>
         <p>前端：xterm.js（256 色终端、链接、查找、字体缩放）。</p>
         <p>会话与主机密钥保存在本机 data 目录。</p>
       </div>

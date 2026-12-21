@@ -1,7 +1,6 @@
 import React from 'react';
 import { activePane, closePane, getTerminal, setFilter, setSidePanel, splitPane, useApp } from '../store.js';
 import { runAction } from '../lib/menu-actions.js';
-import { toggleSftp } from '../lib/sftp.js';
 import Icon from './Icon.jsx';
 
 const STATUS_CONNECTED = new Set(['connected', 'connecting']);
@@ -19,7 +18,6 @@ export default function Toolbar() {
   const status = pane ? pane.status : 'idle';
   const canDisconnect = Boolean(pane && STATUS_CONNECTED.has(status));
   const canReconnect = Boolean(pane && STATUS_DISCONNECTED.has(status));
-  const canSftp = Boolean(pane && status === 'connected');
   const canLog = Boolean(pane && status === 'connected');
   const canConnect = Boolean(selectedSession);
   const canProperties = Boolean(pane || selectedSession || selectedFolder);
@@ -57,7 +55,6 @@ export default function Toolbar() {
         pane && closePane(pane.id)
       )}
       <div className="tb-sep" />
-      {button('sftp', 'sftp', 'SFTP', 'SFTP 文件传输 (Ctrl+Shift+S)', canSftp, toggleSftp)}
       {button('agent-center', 'agent', '代理', '代理中心：远程监控 AI 代理', undefined, () =>
         setSidePanel('agents')
       )}

@@ -21,7 +21,6 @@ import {
   setTheme,
   toggleMenuCollapsed,
 } from '../store.js';
-import { toggleSftp } from './sftp.js';
 import { COLOR_SCHEMES } from './themes.js';
 
 const FONT_MIN = 8;
@@ -115,23 +114,6 @@ function showProperties() {
     return;
   }
   toast('请选择会话或打开标签页');
-}
-
-function uploadToSftp() {
-  const s = getState();
-  if (!s.tabs.length) {
-    toggleSftp(); // reports "please connect first"
-    return;
-  }
-  if (!s.sftp.open) toggleSftp();
-  // The SFTP panel mounts in the same React commit; give it a tick to render
-  // its hidden <input type="file"> before opening the picker.
-  setTimeout(() => {
-    const input =
-      document.querySelector('#sftpPanel input[type="file"]') || document.getElementById('sftpFileInput');
-    if (input) input.click();
-    else toast('SFTP 面板尚未就绪，请稍后重试');
-  }, 250);
 }
 
 /**
@@ -314,12 +296,6 @@ export function runAction(action) {
       else if (pane) toast('终端尚未就绪，请稍后再试');
       else toast('请先连接一个会话');
       break;
-    case 'sftp':
-      toggleSftp();
-      break;
-    case 'sftp-upload':
-      uploadToSftp();
-      break;
     case 'agent-center':
       setSidePanel('agents');
       break;
@@ -414,7 +390,6 @@ export function menuDefinitions(s = getState()) {
     {
       label: '',
       items: [
-        { label: 'SFTP 文件传输', icon: 'sftp', shortcut: 'Ctrl+Shift+S', action: 'sftp' },
       ],
     },
     {

@@ -111,11 +111,6 @@ export function handleShortcut(event) {
     runAction('find');
     return;
   }
-  if (ctrl && event.shiftKey && event.code === 'KeyS') {
-    event.preventDefault();
-    runAction('sftp');
-    return;
-  }
   if (ctrl && event.shiftKey && event.code === 'KeyL') {
     event.preventDefault();
     runAction('log');

@@ -18,9 +18,6 @@ export const ICONS = {
   reconnect: wrap(
     '<path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M13.2 2.4v3.4H9.8"/>'
   ),
-  sftp: wrap(
-    '<path d="M1.6 5.2V4a1 1 0 0 1 1-1h3l1.2 1.4h5.6a1 1 0 0 1 1 1v.8"/><path d="M1.6 5.2h12.8l-1.1 7.1a1 1 0 0 1-1 .9H3.7a1 1 0 0 1-1-.9z"/><path d="M6 8.6l1.6 1.5L6 11.6M10 8.6l-1.6 1.5L10 11.6"/>'
-  ),
   log: wrap(
     '<path d="M4 1.8h5.6L13 5.2v9H4z"/><path d="M9.4 1.9v3.5h3.4"/><path d="M6.2 8.6h5M6.2 11h3.6"/>'
   ),

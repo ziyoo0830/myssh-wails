@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
 
 /*
@@ -27,6 +27,12 @@ export default function DialogShell({
   footer,
   children,
   resizable = false,
+  /*
+   * anchor 指定对话框的定位基准：一个 DOM 元素（通常是窗格）。
+   * 传了就把遮罩限制在那个元素的矩形范围内，弹窗居中显示在里面；
+   * 不传则沿用原来的整窗居中行为。
+   */
+  anchor = null,
 }) {
   const depth = useRef(0);
   /* 'normal' | 'min'（只留标题栏）| 'max'（铺满窗口） */
@@ -40,6 +46,51 @@ export default function DialogShell({
   reasonRef.current = closeReason;
   const backdropRef = useRef(onBackdrop);
   backdropRef.current = onBackdrop;
+
+  /*
+   * 如果指定了 anchor，把遮罩的矩形限制在该元素上，让弹窗居中在窗格里。
+   *
+   * 用 useLayoutEffect 而不是 useState+useEffect：要在浏览器绘制前
+   * 就把位置算好，否则会先闪一下整窗居中再跳到窗格。
+   */
+  const [anchorRect, setAnchorRect] = useState(null);
+  useLayoutEffect(() => {
+    if (!anchor) {
+      setAnchorRect(null);
+      return undefined;
+    }
+    const measure = () => {
+      const el = typeof anchor === 'function' ? anchor() : anchor;
+      if (!el || typeof el.getBoundingClientRect !== 'function') {
+        setAnchorRect(null);
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) {
+        setAnchorRect(null);
+        return;
+      }
+      setAnchorRect({ top: r.top, left: r.left, width: r.width, height: r.height });
+    };
+    measure();
+
+    // 窗口缩放 / 窗格拖动分隔条时重新测量
+    window.addEventListener('resize', measure);
+    const el = typeof anchor === 'function' ? anchor() : anchor;
+    let ro = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      try {
+        ro.observe(el);
+      } catch {
+        /* ignore */
+      }
+    }
+    return () => {
+      window.removeEventListener('resize', measure);
+      if (ro) ro.disconnect();
+    };
+  }, [anchor]);
 
   useEffect(() => {
     const token = {};
@@ -123,7 +174,25 @@ export default function DialogShell({
   );
 
   return (
-    <div className="overlay" onMouseDown={onBackdropMouseDown}>
+    <div
+      className={`overlay${anchorRect ? ' overlay-anchored' : ''}`}
+      onMouseDown={onBackdropMouseDown}
+      /*
+       * 有 anchor 时用固定定位把遮罩压到窗格矩形上，
+       * 弹窗自然就居中在那个窗格里（而不是整窗中央）。
+       */
+      style={
+        anchorRect
+          ? {
+              top: `${anchorRect.top}px`,
+              left: `${anchorRect.left}px`,
+              width: `${anchorRect.width}px`,
+              height: `${anchorRect.height}px`,
+              inset: 'auto',
+            }
+          : undefined
+      }
+    >
       {typeof onSubmit === 'function' ? (
         <form
           className="dialog-form"

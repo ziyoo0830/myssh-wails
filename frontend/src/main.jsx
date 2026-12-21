@@ -27,8 +27,30 @@ installSocketShim();
  */
 import './styles.css';
 import './theme.css';
+/*
+ * 性能模式：干掉所有动画和毛玻璃，让终端像 SecureCRT 一样即时响应。
+ * 必须在主题之后加载，才能压过各主题文件里的 transition。
+ */
+import './performance.css';
 
 import App from './App.jsx';
+
+/*
+ * 尽早打上性能模式标记。
+ *
+ * 放在渲染之前而不是等设置加载完，是因为首屏就要是快的：
+ * 如果等 /api/settings 回来再切，用户会先看到 200ms 的动画再"变快"。
+ * 用户明确关掉时才由 store 去掉这个属性。
+ */
+try {
+  const saved = JSON.parse(localStorage.getItem('myssh.settings') || '{}');
+  if (saved.performanceMode !== false) {
+    document.documentElement.setAttribute('data-performance', 'fast');
+  }
+} catch {
+  // 存储读不出来就按默认开
+  document.documentElement.setAttribute('data-performance', 'fast');
+}
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

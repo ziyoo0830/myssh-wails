@@ -22,6 +22,17 @@
   animation: dlg-overlay-in 0.18s var(--ease) both;
 }
 
+/*
+ * 锚定到某个窗格的遮罩：位置和尺寸由 DialogShell 内联写入，
+ * 这里只负责视觉上的区分（轻微圆角、更淡的遮罩），
+ * 让用户看出这是"这个窗格里的弹窗"而不是整窗弹窗。
+ */
+.overlay.overlay-anchored {
+  border-radius: 10px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--scrim) 88%, transparent);
+}
+
 .overlay .dialog-form {
   display: flex;
   align-items: center;

@@ -13,7 +13,7 @@
 | SFTP | ✅ | 21000 字节上传下载内容一致 |
 | 会话管理 | ✅ | 与 Electron 版**逐字节兼容**（635 字节） |
 | 主题 | ✅ | `lib/themes.js` 完整迁移 |
-| agent 监控 | ✅ | 扫到 4 个 agent（agent2/3/4/hermes） |
+| agent 监控 | ❌ | 已按需求整体移除（`internal/agent`、`app_agent*.go` 已删除） |
 | ZMODEM | ✅ | `terminal.js` 123 处引用，已打包 |
 | 提示词 | ✅ | `lib/prompts.js` 完整迁移 |
 | Electron 版不动 | ✅ | 只读，无修改 |
