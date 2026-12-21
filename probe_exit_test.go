@@ -25,8 +25,11 @@ func TestExitDetection(t *testing.T) {
 	s := data.Sessions[0]
 
 	// 直接用 Client（不经 Manager）
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
 	client, err := ssh.Dial(
-		testCtx(15*time.Second),
+		ctx,
 		ssh.Config{
 			Host:             s.Host,
 			Port:             s.Port.Int(),
@@ -100,9 +103,4 @@ func TestExitDetection(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Error("10 秒内 client.Wait() 没返回")
 	}
-}
-
-func testCtx(d time.Duration) context.Context {
-	ctx, _ := context.WithTimeout(context.Background(), d)
-	return ctx
 }

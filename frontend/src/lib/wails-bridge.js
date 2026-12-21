@@ -138,6 +138,27 @@ export function installWailsBridge() {
       });
     }
   };
+
+  /*
+   * 兼容 Electron 版的 window.__mysshWindow（窗口控制）。
+   *
+   * 现有组件用 api.minimize() / api.close() / api.toggleMaximize()，
+   * Wails 里对应 runtime.WindowMinimise / WindowClose / WindowToggleMaximise。
+   */
+  if (!window.__mysshWindow) {
+    const rt = window.runtime || {};
+    window.__mysshWindow = {
+      minimize: () => (rt.WindowMinimise ? rt.WindowMinimise() : undefined),
+      close: () => (rt.Quit ? rt.Quit() : undefined),
+      toggleMaximize: () => (rt.WindowToggleMaximise ? rt.WindowToggleMaximise() : undefined),
+      maximize: () => (rt.WindowMaximise ? rt.WindowMaximise() : undefined),
+      unmaximize: () => (rt.WindowUnmaximise ? rt.WindowUnmaximise() : undefined),
+      isMaximized: () => Promise.resolve(false),
+      state: () => Promise.resolve({ maximized: false, fullscreen: false }),
+      onChange: () => () => {},
+      active: true,
+    };
+  }
 }
 
 /**
