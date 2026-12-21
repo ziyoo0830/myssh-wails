@@ -72,7 +72,7 @@ type PaneNode struct {
 
 // 主题与配色白名单（与 ui/src/lib/themes.js、store.js 保持一致）。
 var (
-	validThemes = map[string]bool{"light": true, "dark": true, "system": true, "crt": true, "tui": true}
+	validThemes  = map[string]bool{"light": true, "dark": true, "system": true, "crt": true, "tui": true}
 	validSchemes = map[string]bool{
 		"traditional": true, "classic": true, "solarized": true,
 		"monokai": true, "ubuntu": true, "white": true, "tui": true,
