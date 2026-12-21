@@ -50,6 +50,11 @@ type paneState struct {
 	// 回放缓冲：存原始字节，发送时才转 base64
 	buffer      [][]byte
 	bufferBytes int
+
+	// agent 状态（来自 OSC 7501 上报）
+	profile string // 识别出的 profile 名（agent2 / agent3 …）
+	state   string // idle / working / done / blocked / errored
+	message string // 状态附带的提示文字
 }
 
 const (
