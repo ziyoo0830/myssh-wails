@@ -192,6 +192,16 @@ type Pane struct {
 	closed   bool
 
 	stop     chan struct{}
+	/*
+	 * shellDone 在 shell 会话结束时关闭。
+	 *
+	 * 为什么需要它：SSH 连接层的 Wait() 只在 TCP 断开时返回，
+	 * 但用户执行 exit 时只是 shell 结束、连接还在。
+	 * 没有这个 channel，run() 会一直卡在 waitDisconnected()，
+	 * 窗格状态永远是 connected，前端看不到"已断开"。
+	 */
+	shellDone chan struct{}
+	shellOnce sync.Once
 	stopOnce sync.Once
 }
 
@@ -279,6 +289,7 @@ func (m *Manager) OpenPane(opts PaneOptions) (*Pane, error) {
 		created:  now,
 		lastSeen: now,
 		stop:     make(chan struct{}),
+		shellDone: make(chan struct{}),
 	}
 	m.panes[id] = pane
 	m.mu.Unlock()
@@ -472,6 +483,12 @@ func (p *Pane) releaseConn() {
 	client := p.client
 	p.shell = nil
 	p.client = nil
+	/*
+	 * 重连前重置 shellDone，否则新一轮连接会因为
+	 * 上一轮已经关闭的 channel 而立即判定"已断开"。
+	 */
+	p.shellDone = make(chan struct{})
+	p.shellOnce = sync.Once{}
 	p.mu.Unlock()
 	if shell != nil {
 		_ = shell.Close()
@@ -544,6 +561,17 @@ func (p *Pane) readLoop(shell *Shell) {
 			p.appendOutput(buf[:n])
 		}
 		if err != nil {
+			/*
+			 * shell 结束（用户 exit 或服务端关闭会话）。
+			 *
+			 * 通知 waitDisconnected 可以返回了 —— 否则它会一直
+			 * 卡在 client.Wait()（那条只在 TCP 断开时才返回）。
+			 */
+			p.mu.Lock()
+			done := p.shellDone
+			once := &p.shellOnce
+			p.mu.Unlock()
+			once.Do(func() { close(done) })
 			return
 		}
 	}
@@ -643,12 +671,34 @@ func (p *Pane) releaseBuffer() {
 func (p *Pane) waitDisconnected() string {
 	p.mu.Lock()
 	client := p.client
+	shellDone := p.shellDone
 	p.mu.Unlock()
 	if client == nil {
 		return "连接已断开"
 	}
-	_ = client.Wait()
-	return "连接已断开"
+
+	/*
+	 * 两种断开方式都要处理：
+	 *   1. TCP 断开（网络问题）→ client.Wait() 返回
+	 *   2. shell 退出（用户 exit）→ readLoop 关闭 shellDone
+	 *
+	 * 之前只等第 1 种，导致 exit 之后窗格状态永远停在 connected。
+	 */
+	connDone := make(chan struct{})
+	go func() {
+		_ = client.Wait()
+		close(connDone)
+	}()
+
+	select {
+	case <-connDone:
+		return "连接已断开"
+	case <-shellDone:
+		// shell 退出，但连接可能还在 —— 也要释放掉
+		return "会话已结束"
+	case <-p.stop:
+		return "窗格已关闭"
+	}
 }
 
 // canReconnect 判断是否还要重试。
