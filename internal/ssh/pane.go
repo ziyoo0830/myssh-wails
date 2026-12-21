@@ -427,6 +427,9 @@ func (p *Pane) run() {
 		if p.isClosed() {
 			return
 		}
+		// 上一轮的连接可能只是"半死"（TCP 还在但会话已结束）。
+		// 重连前先彻底释放，否则每重连一次就泄漏一个 agent 连接和两个 goroutine。
+		p.releaseConn()
 		p.emitEvent(PaneEvent{Type: EventStatus, PaneID: p.id, State: StatusConnecting})
 
 		err := p.connectOnce()
@@ -451,6 +454,7 @@ func (p *Pane) run() {
 			return
 		}
 		if !p.canReconnect(attempt) {
+			p.releaseConn()
 			p.finish(reason)
 			return
 		}
@@ -458,6 +462,22 @@ func (p *Pane) run() {
 			return
 		}
 		attempt++
+	}
+}
+
+// releaseConn 关闭并清空当前连接（幂等，调用方不应持有 p.mu）。
+func (p *Pane) releaseConn() {
+	p.mu.Lock()
+	shell := p.shell
+	client := p.client
+	p.shell = nil
+	p.client = nil
+	p.mu.Unlock()
+	if shell != nil {
+		_ = shell.Close()
+	}
+	if client != nil {
+		_ = client.Close()
 	}
 }
 
