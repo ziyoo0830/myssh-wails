@@ -1,0 +1,3 @@
+/* MySSH 应用图标 */
+/* 不用 #include（windres 找不到 MinGW 头文件），直接写资源类型数值 */
+1 ICON "icon.ico"

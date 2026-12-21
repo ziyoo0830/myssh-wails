@@ -265,6 +265,32 @@ func (a *App) pushTerminalData(paneID string, data []byte) {
 	a.emitEvent("terminal:"+paneID, string(payload))
 }
 
+/*
+ * pushTerminalDataSeq 推送终端输出，带 seq 和 replay 标记。
+ *
+ * 为什么需要这两个字段：
+ *   - replay=true 让前端先 term.reset() 再写。重放历史时不清屏，
+ *     内容会追加到已有画面上，表现为"整屏刷一遍"。
+ *   - seq 用于前端去重，防止同一段输出被重复渲染。
+ *
+ * 对应 Electron 版 server/pane-manager.js 的 attach()：
+ *   ws.send(JSON.stringify({type:'data', b64, seq, replay:true}))
+ */
+func (a *App) pushTerminalDataSeq(paneID string, data []byte, seq uint64, replay bool) {
+	if a.ctx == nil || a.closing {
+		return
+	}
+
+	a.appendBuffer(paneID, data)
+
+	payload, _ := json.Marshal(map[string]interface{}{
+		"b64":    base64.StdEncoding.EncodeToString(data),
+		"seq":    seq,
+		"replay": replay,
+	})
+	a.emitEvent("terminal:"+paneID, string(payload))
+}
+
 /* appendBuffer 把输出记进回放缓冲，超出上限就淘汰最旧的 */
 func (a *App) appendBuffer(paneID string, data []byte) {
 	a.mu.Lock()

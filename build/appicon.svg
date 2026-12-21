@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#141a14"/>
+      <stop offset="100%" stop-color="#080a08"/>
+    </linearGradient>
+    <linearGradient id="glyph" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a5f3a0"/>
+      <stop offset="55%" stop-color="#7ee787"/>
+      <stop offset="100%" stop-color="#3fbf58"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="rounded">
+      <rect x="8" y="8" width="240" height="240" rx="52" ry="52"/>
+    </clipPath>
+  </defs>
+
+  <!-- 圆角深色底 -->
+  <rect x="8" y="8" width="240" height="240" rx="52" ry="52" fill="url(#bg)"/>
+
+  <!-- CRT 扫描线 -->
+  <g clip-path="url(#rounded)" opacity="0.16">
+    <rect x="8" y="26" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="46" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="66" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="86" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="106" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="126" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="146" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="166" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="186" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="206" width="240" height="2" fill="#7ee787"/>
+    <rect x="8" y="226" width="240" height="2" fill="#7ee787"/>
+  </g>
+
+  <!-- 内边框 -->
+  <rect x="8" y="8" width="240" height="240" rx="52" ry="52" fill="none"
+        stroke="#7ee787" stroke-opacity="0.34" stroke-width="2"/>
+
+  <!-- 终端符号 >_ -->
+  <g filter="url(#glow)">
+    <path d="M 66 84 L 120 128 L 66 172"
+          fill="none" stroke="url(#glyph)" stroke-width="17"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="136" y="155" width="58" height="17" rx="8.5" fill="url(#glyph)"/>
+  </g>
+
+  <!-- 顶部高光 -->
+  <rect x="8" y="8" width="240" height="86" rx="52" ry="52"
+        fill="#ffffff" opacity="0.028" clip-path="url(#rounded)"/>
+</svg>

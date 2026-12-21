@@ -1,12 +1,26 @@
 /**
  * WebSocket 兼容层：把 Wails 的事件通道伪装成 WebSocket。
  *
- * 现有 terminal.js 用 WebSocket 收终端输出，迁移到 Wails 后
- * 没有 WebSocket 可用（Wails 走的是 window.runtime.EventsOn）。
+ * 现有 terminal.js 用 WebSocket 和 Electron 版后端通信，协议是：
  *
- * 这个类实现 WebSocket 的最小接口（onopen / onmessage / onclose /
- * onerror / send / close / readyState），把底层的 Go 事件转成
- * onmessage 回调。这样 terminal.js 一行都不用改。
+ *   客户端 → 服务端：
+ *     { type: 'create', config, cols, rows }  新建会话
+ *     { type: 'attach', paneId }              重连已有会话
+ *     { type: 'input', data }                 键盘输入
+ *     { type: 'resize', cols, rows }          调整大小
+ *     { type: 'close' }                       关闭
+ *
+ *   服务端 → 客户端：
+ *     { type: 'status', state, host, ... }    连接状态
+ *     { type: 'shell-open' }                  shell 就绪
+ *     { type: 'data', b64 }                   终端输出（base64）
+ *     { type: 'error', message }              错误
+ *     { type: 'closed', reason }              会话结束
+ *     { type: 'hostkey', ... }                主机密钥提示
+ *     { type: 'log', enabled, path }          日志状态
+ *
+ * 这一层把上述协议映射到 Go 后端的 App 方法 + Wails 事件，
+ * terminal.js 一行都不用改。
  */
 
 const CONNECTING = 0;
@@ -23,38 +37,95 @@ export class WailsSocket {
     this.onclose = null;
     this.onerror = null;
 
-    // 从 URL 里提取 paneId：/ws/pane?pane=<id>
+    /* 当前绑定的窗格 id（create/attach 后才知道） */
     this.paneId = '';
-    try {
-      const u = new URL(url, 'http://localhost');
-      this.paneId = u.searchParams.get('pane') || u.searchParams.get('paneId') || '';
-    } catch {
-      /* ignore */
-    }
 
-    // 下一个 tick 再触发 onopen，让调用方先挂好回调
+    /* 取消订阅的函数 */
+    this._unsubs = [];
+
+    /*
+     * 下一个 tick 再触发 onopen，让调用方先挂好回调。
+     * 真实 WebSocket 是异步连上的，这里保持同样语义。
+     */
     setTimeout(() => this._open(), 0);
   }
 
   _open() {
     if (this.readyState !== CONNECTING) return;
     this.readyState = OPEN;
-
-    // 订阅 Go 推来的终端数据
-    if (window.runtime && window.runtime.EventsOn && this.paneId) {
-      this._unsubData = window.runtime.EventsOn(`terminal:${this.paneId}`, (payload) => {
-        if (this.readyState !== OPEN) return;
-        if (this.onmessage) {
-          this.onmessage({ data: payload });
-        }
-      });
-
-      this._unsubClose = window.runtime.EventsOn(`terminal-closed:${this.paneId}`, (reason) => {
-        this._emitClose(reason || '连接已关闭');
-      });
-    }
-
     if (this.onopen) this.onopen();
+  }
+
+  /* 把一条服务端消息推给前端 */
+  _emit(obj) {
+    if (this.readyState !== OPEN && this.readyState !== CLOSING) return;
+    if (this.onmessage) this.onmessage({ data: JSON.stringify(obj) });
+  }
+
+  /* 订阅某个窗格的事件 */
+  _subscribe(paneId) {
+    if (!window.runtime || !window.runtime.EventsOn) return;
+    if (!paneId) return;
+
+    // 终端输出
+    this._unsubs.push(
+      window.runtime.EventsOn(`terminal:${paneId}`, (payload) => {
+        let b64 = '';
+        let seq;
+        let replay;
+        try {
+          const obj = typeof payload === 'string' ? JSON.parse(payload) : payload;
+          b64 = obj && obj.b64 ? obj.b64 : '';
+          /*
+           * seq / replay 必须原样转发。
+           * 前端看到 replay:true 会先 term.reset() 再写，
+           * 少了这个标记重放内容会追加到旧画面上 —— 就是刷屏。
+           */
+          seq = obj && obj.seq;
+          replay = obj && obj.replay;
+        } catch {
+          b64 = typeof payload === 'string' ? payload : '';
+        }
+        if (!b64) return;
+        const msg = { type: 'data', b64 };
+        if (seq !== undefined) msg.seq = seq;
+        if (replay) msg.replay = true;
+        this._emit(msg);
+      })
+    );
+
+    // 会话结束
+    this._unsubs.push(
+      window.runtime.EventsOn(`terminal-closed:${paneId}`, (reason) => {
+        this._emit({ type: 'closed', reason: reason || '远程会话已结束' });
+        this._emitClose(reason || '远程会话已结束');
+      })
+    );
+
+    // 连接状态变化（含 hostkey 事件）
+    this._unsubs.push(
+      window.runtime.EventsOn('pane-status', (payload) => {
+        let obj = payload;
+        try {
+          obj = typeof payload === 'string' ? JSON.parse(payload) : payload;
+        } catch {
+          return;
+        }
+        if (!obj || obj.paneId !== paneId) return;
+
+        if (obj.type === 'hostkey' && obj.hostKey) {
+          this._emit({ type: 'hostkey', ...obj.hostKey });
+          return;
+        }
+        if (obj.status) {
+          this._emit({ type: 'status', state: obj.status, message: obj.message });
+          if (obj.status === 'connected') this._emit({ type: 'shell-open' });
+        }
+        if (obj.type === 'error' && obj.message) {
+          this._emit({ type: 'error', message: obj.message });
+        }
+      })
+    );
   }
 
   _emitClose(reason) {
@@ -65,24 +136,17 @@ export class WailsSocket {
   }
 
   _cleanup() {
-    if (typeof this._unsubData === 'function') {
+    for (const unsub of this._unsubs) {
       try {
-        this._unsubData();
+        unsub();
       } catch {
         /* ignore */
       }
-      this._unsubData = null;
     }
-    if (typeof this._unsubClose === 'function') {
-      try {
-        this._unsubClose();
-      } catch {
-        /* ignore */
-      }
-      this._unsubClose = null;
-    }
+    this._unsubs = [];
   }
 
+  /* 把消息转给 Go 后端 */
   send(data) {
     if (this.readyState !== OPEN) return;
 
@@ -94,33 +158,128 @@ export class WailsSocket {
     }
 
     const app = window.go && window.go.main && window.go.main.App;
-    if (!app) return;
-
-    const paneId = msg.paneId || this.paneId;
+    if (!app) {
+      this._emit({ type: 'error', message: '后端未就绪' });
+      return;
+    }
 
     switch (msg.type) {
+      /*
+       * 新建会话：配置在 msg.config 里，服务端返回一个 paneId。
+       * 我们的做法是前端自己生成 id，然后调 CreatePane 并订阅事件。
+       */
+      case 'create':
+        this._handleCreate(app, msg);
+        break;
+
+      /* 重连已有会话 */
+      case 'attach':
+        this.paneId = msg.paneId || this.paneId;
+        this._subscribe(this.paneId);
+        /*
+         * 让后端重放历史缓冲（带 replay:true）。
+         * 后端不存在这个窗格时返回 ok:false，前端会走 create 分支。
+         */
+        app
+          .AttachPane({ paneId: this.paneId })
+          .then((res) => {
+            if (!res || res.ok === false) {
+              this._emit({ type: 'error', message: '窗格不存在，请重新连接' });
+              return;
+            }
+            if (res.status === 'connected') {
+              this._emit({ type: 'shell-open' });
+            }
+          })
+          .catch((err) => {
+            this._emit({ type: 'error', message: err && err.message ? err.message : String(err) });
+          });
+        break;
+
       case 'input':
-        app.WritePane({ id: paneId, data: msg.data }).catch(() => {});
+        if (!this.paneId) return;
+        app.WritePane({ id: this.paneId, data: msg.data }).catch(() => {});
         break;
+
       case 'resize':
-        app.ResizePane({ id: paneId, cols: msg.cols, rows: msg.rows }).catch(() => {});
+        if (!this.paneId) return;
+        app.ResizePane({ id: this.paneId, cols: msg.cols, rows: msg.rows }).catch(() => {});
         break;
+
       case 'close':
-        app.ClosePane(paneId).catch(() => {});
+        if (this.paneId) app.ClosePane(this.paneId).catch(() => {});
+        this._emitClose('主动关闭');
         break;
+
+      /* 保活型会话的启动命令（tmux attach 之类） */
+      case 'start-command':
+        if (!this.paneId) return;
+        app.WritePane({ id: this.paneId, data: msg.command + '\r' }).catch(() => {});
+        break;
+
+      case 'log':
+        if (!this.paneId) return;
+        app.SetPaneLogging({ id: this.paneId, enabled: msg.enabled }).catch(() => {});
+        break;
+
       case 'agent-status':
-        // 前端上报的 agent 状态：转给后端记录
+        if (!this.paneId) return;
         app.ReportAgentStatus({
-          paneId,
+          paneId: this.paneId,
           state: msg.state,
           kind: msg.kind,
           source: msg.source,
         }).catch(() => {});
         break;
+
       default:
-        // 未知消息类型：静默忽略
         break;
     }
+  }
+
+  /* 处理 create：生成 paneId，建窗格，订阅事件 */
+  _handleCreate(app, msg) {
+    const cfg = msg.config || {};
+    const paneId =
+      cfg.paneId || cfg.id || `pane_${Math.random().toString(16).slice(2, 10)}`;
+    this.paneId = paneId;
+
+    /* 先发 status 让前端知道在连 */
+    this._emit({
+      type: 'status',
+      state: 'connecting',
+      host: cfg.host,
+      port: cfg.port,
+      username: cfg.username,
+    });
+
+    /* 订阅事件（必须在 CreatePane 之前，避免漏掉早期输出） */
+    this._subscribe(paneId);
+
+    app
+      .CreatePane({
+        id: paneId,
+        host: cfg.host,
+        port: cfg.port,
+        username: cfg.username,
+        term: cfg.term,
+        cols: msg.cols,
+        rows: msg.rows,
+        name: cfg.name,
+        startCommand: cfg.startCommand,
+        logging: cfg.logging,
+        auth: cfg.auth || {},
+      })
+      .then((res) => {
+        if (res && res.error) {
+          this._emit({ type: 'error', message: res.error });
+        }
+      })
+      .catch((err) => {
+        const message = err && err.message ? err.message : String(err);
+        this._emit({ type: 'error', message });
+        this._emitClose(message);
+      });
   }
 
   close() {
@@ -133,7 +292,7 @@ export class WailsSocket {
 /**
  * 安装全局 WebSocket 替换。
  *
- * 必须在 terminal.js 之前调用。
+ * 只拦截 /ws/ 开头的路径，其它（比如原生 SSE）放行。
  */
 export function installSocketShim() {
   if (typeof window === 'undefined') return;
@@ -143,14 +302,12 @@ export function installSocketShim() {
   const Native = window.WebSocket;
 
   window.WebSocket = function (url, protocols) {
-    // 只拦截我们自己的 /ws/ 路径，其它放行给原生
     if (typeof url === 'string' && url.includes('/ws/')) {
       return new WailsSocket(url);
     }
     return new Native(url, protocols);
   };
 
-  // 保留原生常量
   window.WebSocket.CONNECTING = CONNECTING;
   window.WebSocket.OPEN = OPEN;
   window.WebSocket.CLOSING = CLOSING;

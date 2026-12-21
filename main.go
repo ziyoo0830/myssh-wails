@@ -47,12 +47,36 @@ func webviewDataDir() string {
 func main() {
 	app := NewApp()
 
+	/*
+	 * 初始窗口尺寸按屏幕工作区算，别写死。
+	 *
+	 * 之前硬编码 1280×800，在 1366×768 的屏幕上高度超出，
+	 * 状态栏被切掉。Electron 版的做法是启动后直接 maximize()，
+	 * 这里先给一个不超过屏幕的初始尺寸，启动后再最大化。
+	 */
+	winW, winH := initialWindowSize()
+
 	err := wails.Run(&options.App{
 		Title:  "MySSH",
-		Width:  1280,
-		Height: 800,
-		MinWidth:  900,
-		MinHeight: 600,
+		Width:  winW,
+		Height: winH,
+		/*
+		 * 最小尺寸也要跟着屏幕走：小屏上 900×600 可能已经
+		 * 超过可用高度，窗口就没法缩放了。
+		 */
+		MinWidth:  minInt(900, winW),
+		MinHeight: minInt(560, winH),
+		MaxWidth:  0, // 0 = 不限制
+		MaxHeight: 0,
+		WindowStartState: options.Maximised,
+		/*
+		 * 无边框窗口，和 Electron 版一致。
+		 *
+		 * 系统标题栏会白占一整行高度，而终端窗格需要这一行。
+		 * 窗口控制按钮由前端在侧栏/状态栏绘制（WindowControls 组件），
+		 * 通过 Wails runtime 驱动。
+		 */
+		Frameless: true,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -67,6 +91,10 @@ func main() {
 			WebviewIsTransparent:              false,
 			WindowIsTranslucent:               false,
 			DisableWindowIcon:                 false,
+			/*
+			 * 保留 Aero 阴影和圆角（Win11），否则无边框窗口会显得"贴"在屏幕上。
+			 * Electron 版的 thickFrame: true 是同样意图。
+			 */
 			DisableFramelessWindowDecorations: false,
 			/*
 			 * WebView2 需要写用户数据目录（缓存、localStorage 等）。
@@ -123,4 +151,50 @@ func writeStartupError(err error) {
 			return
 		}
 	}
+}
+
+/*
+ * initialWindowSize 按主显示器的工作区算初始窗口尺寸。
+ *
+ * 留一点边距，避免窗口刚好卡在屏幕边缘。窗口启动后会被
+ * 最大化（WindowStartState），这个尺寸只在恢复时用得到。
+ */
+func initialWindowSize() (int, int) {
+	const (
+		prefW = 1280
+		prefH = 800
+		// 不占满整个工作区，留出任务栏和多显示器切换的空间
+		marginW = 80
+		marginH = 80
+	)
+
+	w, h := getWorkArea()
+	if w <= 0 || h <= 0 {
+		// 拿不到屏幕信息：退回保守值，保证不超过常见的 1366×768
+		return 1200, 700
+	}
+
+	outW := prefW
+	if outW > w-marginW {
+		outW = w - marginW
+	}
+	outH := prefH
+	if outH > h-marginH {
+		outH = h - marginH
+	}
+
+	if outW < 800 {
+		outW = 800
+	}
+	if outH < 500 {
+		outH = 500
+	}
+	return outW, outH
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

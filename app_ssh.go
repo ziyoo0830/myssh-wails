@@ -101,8 +101,12 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 		 */
 		Reconnect: false,
 		OnData: func(d ssh.PaneData) {
-			// 推给前端（Data 已经是原始字节，Base64 按需转换）
-			a.pushTerminalData(id, d.Data)
+			/*
+			 * 推给前端。必须带上 replay 标记 —— 前端收到 replay:true
+			 * 会先 term.reset() 再写，否则重放的内容会追加到已有画面上，
+			 * 表现为"新建/关闭窗格时整屏刷一遍"。
+			 */
+			a.pushTerminalDataSeq(id, d.Data, d.Seq, d.Replay)
 			// 喂给 agent 监控
 			a.mu.RLock()
 			st := a.panes[id]
@@ -127,15 +131,19 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 	}
 
 	// 记录到 App 的窗格表（agent 状态等还需要）
-	a.mu.Lock()
-	a.panes[id] = &paneState{
+	/*
+	 * 注意：createPaneInternal 由 CreatePane 在持锁状态下调用，
+	 * 这里绝不能再 a.mu.Lock() —— Go 的 Mutex 不可重入，会死锁。
+	 * 用 paneState 先建好，再由调用方写入 map。
+	 */
+	st := &paneState{
 		ID:       id,
 		Host:     cfg.Host,
 		Port:     cfg.Port,
 		Username: cfg.Username,
 		monitor:  a.newMonitor(id),
 	}
-	a.mu.Unlock()
+	a.panes[id] = st
 
 	return map[string]interface{}{"id": id, "ok": true}, nil
 }
@@ -147,7 +155,10 @@ func (a *App) closePaneInternal(id string) {
 		a.manager.ClosePane(id)
 	}
 
-	a.mu.Lock()
+	/*
+	 * 由 ClosePane 在持锁状态下调用，这里不能再 Lock（会死锁）。
+	 * 先取出状态，释放连接这类慢操作放到解锁后做。
+	 */
 	if st := a.panes[id]; st != nil {
 		if st.monitor != nil {
 			st.monitor.Close()
@@ -157,7 +168,6 @@ func (a *App) closePaneInternal(id string) {
 		}
 	}
 	delete(a.panes, id)
-	a.mu.Unlock()
 }
 
 /* resizePaneInternal 调整 PTY 大小 */
@@ -257,4 +267,46 @@ func (a *App) GetPaneStatus(p map[string]interface{}) (interface{}, error) {
 }
 
 /* 确保 ctx 被使用（避免 import 警告） */
+/*
+ * AttachPane 把一个窗格的历史缓冲重放给前端。
+ *
+ * 对应 Electron 版 pane-manager.js 的 attach()：
+ *   for (const chunk of this.buffer) {
+ *     ws.send(JSON.stringify({type:'data', b64, seq, replay:true}))
+ *   }
+ *
+ * 关键点是 replay:true —— 前端收到它会先 term.reset() 清屏，
+ * 再写入历史。没有这个标记，重放内容会追加到已有画面上，
+ * 用户看到的就是"新建/关闭窗格时整屏刷一遍"。
+ *
+ * 前端在 send({type:'attach'}) 之后调用这个方法。
+ */
+func (a *App) AttachPane(p map[string]interface{}) (interface{}, error) {
+	paneID, _ := p["paneId"].(string)
+	if paneID == "" {
+		return nil, fmt.Errorf("缺少 paneId")
+	}
+	if a.manager == nil {
+		return map[string]interface{}{"ok": false}, nil
+	}
+
+	pane := a.manager.Get(paneID)
+	if pane == nil {
+		// 窗格不存在：告诉前端可以重新 create，不算错误
+		return map[string]interface{}{"ok": false, "reason": "not-found"}, nil
+	}
+
+	// 重放历史（全部带 Replay=true）
+	pane.Replay(func(d ssh.PaneData) {
+		a.pushTerminalDataSeq(paneID, d.Data, d.Seq, true)
+	})
+
+	info := pane.Info()
+	return map[string]interface{}{
+		"ok":          true,
+		"status":      string(info.Status),
+		"bufferBytes": info.BufferBytes,
+		"title":       info.Title,
+	}, nil
+}
 var _ = context.Background
