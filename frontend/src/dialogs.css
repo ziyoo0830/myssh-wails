@@ -1,0 +1,1064 @@
+/* macOS / iOS sheet chrome for MySSH dialogs and the SFTP inspector.
+ *
+ * Every rule is scoped to .overlay .dialog or #sftpPanel so the legacy
+ * stylesheet can keep serving the rest of the application. Design tokens
+ * come from theme.css (light and [data-theme="dark"]).
+ */
+
+/* ------------------------------------------------------------------ */
+/* Sheet overlay                                                      */
+/* ------------------------------------------------------------------ */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  animation: dlg-overlay-in 0.18s var(--ease) both;
+}
+
+.overlay .dialog-form {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin: 0;
+}
+
+.overlay .dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font);
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg), 0 0 0 0.5px var(--border);
+  animation: dlg-sheet-in 0.24s var(--ease) both;
+}
+
+.overlay .dialog:focus {
+  outline: none;
+}
+
+@keyframes dlg-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dlg-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Sheet header / body / footer                                       */
+/* ------------------------------------------------------------------ */
+.overlay .dialog .dialog-title {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 54px;
+  padding: 0 14px 0 22px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  background: var(--panel-solid);
+  border-bottom: 1px solid var(--border);
+}
+
+.overlay .dialog .dialog-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overlay .dialog .dlg-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: default;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.overlay .dialog .dlg-close:hover {
+  color: var(--text);
+  background: var(--panel-hover);
+}
+
+.overlay .dialog .dlg-close:active {
+  background: var(--control-bg-hover);
+}
+
+.overlay .dialog .dlg-close svg {
+  width: 13px;
+  height: 13px;
+}
+
+.overlay .dialog .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 20px 22px 8px;
+  overflow: auto;
+  color: var(--text);
+  background: var(--panel-solid);
+}
+
+.overlay .dialog .dialog-footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px 16px;
+  background: var(--panel-solid);
+  border-top: 1px solid var(--border);
+}
+
+/* ------------------------------------------------------------------ */
+/* Buttons                                                            */
+/* ------------------------------------------------------------------ */
+.overlay .dialog .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 68px;
+  height: 30px;
+  padding: 0 16px;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-sm);
+  cursor: default;
+  transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease,
+    transform 0.06s ease;
+}
+
+.overlay .dialog .btn:hover {
+  background: var(--control-bg-hover);
+  border-color: var(--control-border);
+}
+
+.overlay .dialog .btn:active {
+  transform: translateY(0.5px);
+}
+
+.overlay .dialog .btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.overlay .dialog .btn:disabled {
+  opacity: 0.48;
+}
+
+.overlay .dialog .btn.primary {
+  color: #ffffff;
+  background: var(--accent);
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(10, 132, 255, 0.28);
+}
+
+.overlay .dialog .btn.primary:hover {
+  background: var(--accent-hover);
+}
+
+.overlay .dialog .btn.danger {
+  color: #ffffff;
+  background: var(--danger);
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(255, 59, 48, 0.28);
+}
+
+.overlay .dialog .btn.danger:hover {
+  filter: brightness(1.04);
+}
+
+.overlay .dialog .btn.small {
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  border-radius: 7px;
+}
+
+.overlay .dialog .btn.ghost {
+  color: var(--text-2);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.overlay .dialog .btn.ghost:hover {
+  color: var(--text);
+  background: var(--control-bg);
+}
+
+.overlay .dialog .btn.ghost-danger {
+  color: var(--danger);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.overlay .dialog .btn.ghost-danger:hover {
+  background: var(--control-bg);
+}
+
+/* ------------------------------------------------------------------ */
+/* Form rows                                                          */
+/* ------------------------------------------------------------------ */
+/* 新建会话 / 会话属性：单页表单的小节标题（连接 / 登录 / 终端 / 外观 / 日志） */
+.overlay .dialog .form-section {
+  margin: 18px 0 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.04em;
+}
+.overlay .dialog .form-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.overlay .dialog .form-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.overlay .dialog .form-row > label {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.overlay .dialog .form-row input:not([type="checkbox"]),
+.overlay .dialog .form-row select {
+  width: 100%;
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 30px;
+  background: var(--field-bg);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.025);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.overlay .dialog .form-row select {
+  padding-right: 30px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%2386868b' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'><path d='M1 1l4 4 4-4'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+.overlay .dialog .form-row input::placeholder,
+.overlay .dialog .form-row select::placeholder {
+  color: var(--muted);
+}
+
+.overlay .dialog .form-row input:not([type="checkbox"]):focus,
+.overlay .dialog .form-row select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.overlay .dialog .form-row input:not([type="checkbox"]):disabled,
+.overlay .dialog .form-row select:disabled {
+  color: var(--muted);
+  background: var(--control-bg);
+  border-color: var(--control-border);
+  opacity: 1;
+}
+
+.overlay .dialog .form-row input[type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay .dialog .form-hint {
+  margin: -4px 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.overlay .dialog .form-hint.form-hint-indent {
+  margin-left: 124px;
+}
+
+.overlay .dialog .form-hint.error-hint {
+  margin: 2px 0 4px;
+  color: var(--danger);
+  font-size: 11.5px;
+}
+
+.overlay .dialog .checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.overlay .dialog .checkbox-row input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.overlay .dialog .checkbox-row label {
+  color: var(--text);
+  cursor: default;
+}
+
+.overlay .dialog fieldset {
+  margin: 0 0 14px;
+  padding: 14px 16px 8px;
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  border-radius: 12px;
+}
+
+.overlay .dialog legend {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------------------ */
+/* Segmented tabs (Properties)                                        */
+/* ------------------------------------------------------------------ */
+.overlay .dialog .tabstrip {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  margin: 0 0 18px;
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  border-radius: 10px;
+}
+
+.overlay .dialog .tabstrip .dlg-tab {
+  flex: 1 1 0;
+  height: 30px;
+  padding: 0 8px;
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: default;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.overlay .dialog .tabstrip .dlg-tab:hover {
+  color: var(--text);
+  background: var(--panel-hover);
+}
+
+.overlay .dialog .tabstrip .dlg-tab.active {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--panel-solid);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--border);
+}
+
+[data-theme="dark"] .overlay .dialog .tabstrip .dlg-tab.active {
+  background: var(--control-bg-hover);
+}
+
+.overlay .dialog .dlg-page {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 4px;
+}
+
+.overlay .dialog .scheme-current {
+  padding: 2px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Compact sheets                                                     */
+/* ------------------------------------------------------------------ */
+.overlay .dialog .confirm-message {
+  padding: 2px 2px 10px;
+}
+
+.overlay .dialog .confirm-message p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-line;
+}
+
+.overlay .dialog .prompt-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0 8px;
+}
+
+.overlay .dialog .prompt-row > label {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.overlay .dialog .prompt-row input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  background: var(--field-bg);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.overlay .dialog .prompt-row input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.overlay .dialog .prompt-row input::placeholder {
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Tables                                                             */
+/* ------------------------------------------------------------------ */
+.overlay .dialog .sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.overlay .dialog .sheet-table th {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-align: left;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border);
+}
+
+.overlay .dialog .sheet-table td {
+  padding: 10px;
+  color: var(--text-2);
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border);
+}
+
+.overlay .dialog .sheet-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.overlay .dialog .sheet-table tbody tr:hover td {
+  background: var(--panel-hover);
+}
+
+.overlay .dialog .sheet-empty {
+  padding: 32px 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.overlay .dialog .knownhosts-scroll {
+  max-height: min(48vh, 420px);
+  overflow: auto;
+}
+
+.overlay .dialog .knownhosts-table {
+  table-layout: fixed;
+}
+
+.overlay .dialog .knownhosts-table th:nth-child(1) {
+  width: 22%;
+}
+
+.overlay .dialog .knownhosts-table th:nth-child(2) {
+  width: 15%;
+}
+
+.overlay .dialog .knownhosts-table th:nth-child(3) {
+  width: 32%;
+}
+
+.overlay .dialog .knownhosts-table th:nth-child(4) {
+  width: 21%;
+}
+
+.overlay .dialog .knownhosts-table th:nth-child(5) {
+  width: 10%;
+}
+
+.overlay .dialog .knownhosts-host {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overlay .dialog .knownhosts-type {
+  color: var(--text-2);
+}
+
+.overlay .dialog .knownhosts-fingerprint {
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  word-break: break-all;
+}
+
+.overlay .dialog .knownhosts-time {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.overlay .dialog .knownhosts-actions {
+  padding-right: 2px;
+  text-align: right;
+}
+
+.overlay .dialog .knownhosts-actions .btn {
+  padding: 0 7px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shortcuts                                                          */
+/* ------------------------------------------------------------------ */
+.overlay .dialog .shortcuts-table td {
+  padding: 9px 0;
+}
+
+.overlay .dialog .shortcuts-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.overlay .dialog .shortcuts-table .shortcut-key-cell {
+  width: 52%;
+  padding-right: 12px;
+}
+
+.overlay .dialog .shortcut-key {
+  display: inline-block;
+  padding: 2px 7px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  background: var(--kb-bg);
+  border: 1px solid var(--kb-border);
+  border-bottom-color: var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-sm);
+}
+
+.overlay .dialog .shortcut-desc {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------------ */
+/* About                                                              */
+/* ------------------------------------------------------------------ */
+.overlay .dialog .about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.overlay .dialog .about-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 12px;
+  color: #ffffff;
+  background: linear-gradient(145deg, var(--accent), var(--accent-hover));
+  border-radius: 14px;
+  box-shadow: var(--shadow-md);
+}
+
+.overlay .dialog .about-logo svg {
+  width: 28px;
+  height: 28px;
+}
+
+.overlay .dialog .about-name {
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.overlay .dialog .about-version {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.overlay .dialog .about-copy {
+  padding: 16px 2px 4px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.overlay .dialog .about-copy p {
+  margin: 0 0 7px;
+}
+
+.overlay .dialog .about-copy p:last-child {
+  margin-bottom: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Demo help                                                          */
+/* ------------------------------------------------------------------ */
+.overlay .dialog .demo-help {
+  padding: 2px 2px 6px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.overlay .dialog .demo-help p {
+  margin: 0 0 6px;
+}
+
+.overlay .dialog .demo-help p:last-child {
+  margin-bottom: 0;
+}
+
+.overlay .dialog .demo-command {
+  margin: 10px 0;
+  padding: 10px 12px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.overlay .dialog .demo-help b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.overlay .dialog .demo-help .mono {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------------ */
+/* SFTP inspector                                                     */
+/* ------------------------------------------------------------------ */
+#sftpPanel {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  width: 360px;
+  min-width: 300px;
+  color: var(--text);
+  font-family: var(--font);
+  background: var(--panel-solid);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+#sftpPanel[hidden] {
+  display: none;
+}
+
+#sftpPanel .sftp-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 8px 0 12px;
+  background: transparent;
+  border-bottom: 1px solid var(--hairline);
+}
+
+#sftpPanel .sftp-head-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+#sftpPanel .sftp-title {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+
+#sftpPanel .sftp-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: default;
+}
+
+#sftpPanel .sftp-close:hover {
+  color: var(--text);
+  background: var(--panel-hover);
+}
+
+#sftpPanel .sftp-close:focus-visible,
+#sftpPanel .sftp-path .icon-btn:focus-visible,
+#sftpPanel .sftp-toolbar .tb-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+#sftpPanel .sftp-close svg {
+  width: 13px;
+  height: 13px;
+}
+
+#sftpPanel .sftp-path {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+}
+
+#sftpPanel .sftp-path .icon-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--text-2);
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  box-shadow: var(--shadow-sm);
+}
+
+#sftpPanel .sftp-path .icon-btn:hover {
+  color: var(--text);
+  background: var(--panel-hover);
+}
+
+#sftpPanel .sftp-path .icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+#sftpPanel .sftp-path input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--field-bg);
+  border: 1px solid var(--field-border);
+  border-radius: 7px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+#sftpPanel .sftp-path input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+#sftpPanel .sftp-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+}
+
+#sftpPanel .sftp-segment {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--panel-solid);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-sm);
+}
+
+#sftpPanel .sftp-toolbar .tb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  min-width: 0;
+  padding: 0;
+  color: var(--text-2);
+  font-size: 0;
+  line-height: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: default;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+#sftpPanel .sftp-toolbar .tb-btn:hover {
+  color: var(--text);
+  background: var(--panel-hover);
+}
+
+#sftpPanel .sftp-toolbar .tb-btn:active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+#sftpPanel .sftp-toolbar .tb-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+#sftpPanel .sftp-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 6px 8px;
+  overflow: auto;
+  font-size: 12px;
+  background: var(--panel-solid);
+}
+
+#sftpPanel .sftp-empty {
+  padding: 32px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+#sftpPanel .sftp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--text);
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: default;
+  transition: background-color 0.12s ease;
+}
+
+#sftpPanel .sftp-row:hover {
+  background: var(--panel-hover);
+}
+
+#sftpPanel .sftp-row.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft);
+}
+
+#sftpPanel .sftp-row .sf-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--warning);
+}
+
+#sftpPanel .sftp-row.file .sf-icon {
+  color: var(--muted);
+}
+
+#sftpPanel .sftp-row .sf-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+#sftpPanel .sftp-row .sf-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+#sftpPanel .sftp-row .sf-size {
+  flex: 0 0 auto;
+  width: 62px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-align: right;
+}
+
+#sftpPanel .sftp-row .sf-time {
+  flex: 0 0 auto;
+  width: 84px;
+  color: var(--muted);
+  font-size: 10px;
+  text-align: right;
+}
+
+#sftpPanel .sftp-status {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 14px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border);
+}
+
+/* ------------------------------------------------------------------ */
+/* Responsive                                                         */
+/* ------------------------------------------------------------------ */
+@media (max-width: 700px) {
+  .overlay {
+    padding: 14px;
+  }
+
+  .overlay .dialog {
+    max-height: calc(100vh - 28px);
+  }
+
+  .overlay .dialog .dialog-body {
+    padding: 16px 16px 6px;
+  }
+
+  .overlay .dialog .form-row {
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .overlay .dialog .form-hint.form-hint-indent {
+    margin-left: 106px;
+  }
+
+  #sftpPanel {
+    width: 320px;
+    min-width: 280px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay,
+  .overlay .dialog {
+    animation: none;
+  }
+}

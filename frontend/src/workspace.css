@@ -1,0 +1,748 @@
+/* MySSH workspace chrome — Apple-inspired tabs, status bar, split panes. */
+
+:root {
+  --workspace-tabbar-h: 30px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tabs — Safari-like pills on a translucent bar                       */
+/* ------------------------------------------------------------------ */
+
+#tabbar {
+  height: var(--workspace-tabbar-h);
+  min-height: var(--workspace-tabbar-h);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  background: var(--sidebar);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scroll-padding-inline: 8px;
+  position: relative;
+  z-index: 4;
+}
+
+#tabbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+#tabbar .tab {
+  position: relative;
+  top: auto;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  min-width: 116px;
+  max-width: 240px;
+  padding: 0 7px 0 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: default;
+  transition:
+    background-color 160ms var(--ease),
+    color 160ms var(--ease),
+    box-shadow 160ms var(--ease),
+    border-color 160ms var(--ease);
+}
+
+#tabbar .tab:hover:not(.active) {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+#tabbar .tab.active {
+  height: 24px;
+  background: var(--panel-solid);
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: var(--shadow-sm), 0 0 0 0.5px var(--border);
+  font-weight: 600;
+}
+
+#tabbar .tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#tabbar .tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+#tabbar .tab.active .tab-title {
+  font-weight: 600;
+}
+
+#tabbar .tab-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 3px transparent;
+  transition: background-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+#tabbar .tab-dot.connecting {
+  background: var(--warning);
+  animation: ws-pulse 1.4s ease-in-out infinite;
+}
+
+#tabbar .tab-dot.connected {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.16);
+}
+
+#tabbar .tab-dot.error {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.14);
+}
+
+#tabbar .tab-dot.disconnected {
+  background: var(--muted);
+}
+
+#tabbar .tab-split {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+#tabbar .tab.active .tab-split {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#tabbar .tab-agent {
+  display: none;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+#tabbar .tab-agent.show {
+  display: inline-flex;
+  align-items: center;
+}
+
+#tabbar .tab-agent.working {
+  background: rgba(255, 159, 10, 0.15);
+  color: var(--text-2);
+}
+
+#tabbar .tab-agent.blocked {
+  background: rgba(255, 59, 48, 0.14);
+  color: var(--danger);
+}
+
+#tabbar .tab-agent.done {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#tabbar .tab-agent.idle {
+  background: rgba(52, 199, 89, 0.14);
+  color: var(--text-2);
+}
+
+#tabbar .tab.attention {
+  box-shadow: none;
+}
+
+#tabbar .tab.attention.active {
+  box-shadow: var(--shadow-sm), 0 0 0 0.5px var(--border);
+}
+
+#tabbar .tab.attention::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--danger);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+#tabbar .tab.attention.attention-done::after {
+  background: var(--accent);
+}
+
+#tabbar .tab.attention.active::after {
+  bottom: 3px;
+}
+
+#tabbar .tab-close {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0;
+  transform: scale(0.9);
+  cursor: default;
+  transition:
+    opacity 140ms var(--ease),
+    transform 140ms var(--ease),
+    background-color 140ms var(--ease),
+    color 140ms var(--ease);
+}
+
+#tabbar .tab:hover .tab-close,
+#tabbar .tab.active .tab-close,
+#tabbar .tab:focus-within .tab-close {
+  opacity: 1;
+  transform: none;
+}
+
+#tabbar .tab-close:hover {
+  background: rgba(255, 59, 48, 0.14);
+  color: var(--danger);
+}
+
+#tabbar .tab-close:focus-visible {
+  opacity: 1;
+  transform: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The welcome overlay starts under the tab bar; keep it aligned when the
+   workspace bar is taller than the legacy 28px strip. */
+#workarea #welcome {
+  inset: var(--workspace-tabbar-h) 0 0 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Status bar — thin, translucent, hairline top border                 */
+/* ------------------------------------------------------------------ */
+
+#statusbar {
+  height: var(--statusbar-h);
+  min-height: var(--statusbar-h);
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 10px;
+  background: var(--sidebar);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.005em;
+  overflow: hidden;
+}
+
+#statusbar .status-seg {
+  position: relative;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+#statusbar .status-seg::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+  transform: translateY(-50%);
+}
+
+#statusbar .status-seg:last-child::after {
+  display: none;
+}
+
+#statusbar .status-seg.grow {
+  flex: 1 1 auto;
+}
+
+#statusbar .status-seg.state {
+  font-weight: 500;
+}
+
+#statusbar #stHost {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#statusbar .status-seg.agent {
+  height: 18px;
+  max-width: 280px;
+  margin: 0 2px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--text-2);
+  font-weight: 500;
+  overflow: hidden;
+}
+
+#statusbar .status-seg.agent > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#statusbar .status-seg.agent::after {
+  display: none;
+}
+
+#statusbar .status-seg.agent.empty {
+  background: transparent;
+  color: var(--muted);
+}
+
+#statusbar .status-seg.agent.working {
+  background: rgba(255, 159, 10, 0.15);
+}
+
+#statusbar .status-seg.agent.blocked {
+  background: rgba(255, 59, 48, 0.14);
+  color: var(--danger);
+}
+
+#statusbar .status-seg.agent.done {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+#statusbar .status-seg.agent.idle {
+  background: rgba(52, 199, 89, 0.14);
+}
+
+#statusbar .status-seg.agent.unknown {
+  background: var(--panel-hover);
+}
+
+#statusbar .agent-pill-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+#statusbar .status-seg.agent.working .agent-pill-dot {
+  background: var(--warning);
+  animation: ws-pulse 1.4s ease-in-out infinite;
+}
+
+#statusbar .status-seg.agent.blocked .agent-pill-dot {
+  background: var(--danger);
+}
+
+#statusbar .status-seg.agent.done .agent-pill-dot {
+  background: var(--accent);
+}
+
+#statusbar .status-seg.agent.idle .agent-pill-dot {
+  background: var(--success);
+}
+
+#statusbar .status-seg.log {
+  gap: 7px;
+}
+
+#statusbar .status-log-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+#statusbar .status-seg.log.on .status-log-dot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.15);
+}
+
+#statusbar .status-seg.log.on {
+  color: var(--text-2);
+}
+
+#statusbar .led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: none;
+}
+
+#statusbar .led.connected {
+  background: var(--success);
+}
+
+#statusbar .led.connecting {
+  background: var(--warning);
+  animation: ws-pulse 1.4s ease-in-out infinite;
+}
+
+#statusbar .led.error {
+  background: var(--danger);
+}
+
+#statusbar .status-spacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+
+#statusbar #stClock {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ws-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Split panes — 4px hit area with a hairline, accent focus ring       */
+/* ------------------------------------------------------------------ */
+
+#panes {
+  background: var(--bg);
+}
+
+#panes > .tab-layout {
+  background: var(--bg);
+}
+
+.split {
+  gap: 1px;
+  background: var(--bg);
+}
+
+.split-cell {
+  overflow: hidden;
+}
+
+#panes .split-divider {
+  flex: 0 0 4px;
+  position: relative;
+  z-index: 2;
+  background: transparent;
+  transition: background-color 140ms var(--ease);
+}
+
+#panes .split-divider.v {
+  cursor: col-resize;
+}
+
+#panes .split-divider.h {
+  cursor: row-resize;
+}
+
+#panes .split-divider::before {
+  content: "";
+  position: absolute;
+  border-radius: 1px;
+  background: var(--border-strong);
+  transition: background-color 140ms var(--ease), width 140ms var(--ease), height 140ms var(--ease);
+}
+
+#panes .split-divider.v::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+#panes .split-divider.h::before {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+#panes .split-divider:hover,
+#panes .split-divider.dragging {
+  background: var(--accent-soft);
+}
+
+#panes .split-divider:hover::before,
+#panes .split-divider.dragging::before {
+  background: var(--accent);
+}
+
+#panes .split-divider.v:hover::before,
+#panes .split-divider.v.dragging::before {
+  width: 2px;
+}
+
+#panes .split-divider.h:hover::before,
+#panes .split-divider.h.dragging::before {
+  height: 2px;
+}
+
+#panes .split-divider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 2px;
+}
+
+#panes .pane.focused {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+body.split-resizing,
+body.split-resizing * {
+  user-select: none !important;
+}
+
+/* ------------------------------------------------------------------ */
+/* Terminal chrome                                                     */
+/* ------------------------------------------------------------------ */
+
+.pane {
+  position: relative;
+  background: #000;
+}
+
+.pane-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition: opacity 140ms var(--ease), transform 140ms var(--ease);
+}
+
+.pane:hover .pane-actions,
+.pane-actions:focus-within {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.pane-actions .pane-action {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: default;
+}
+
+.pane-actions .pane-action svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.pane-actions .pane-action:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+.pane-actions .pane-action.close:hover {
+  background: rgba(255, 59, 48, 0.14);
+  color: var(--danger);
+}
+
+.pane-actions .pane-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.pane-actions .pane-action-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--border);
+}
+
+.pane .findbar {
+  top: 8px;
+  right: 16px;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+  box-shadow: var(--shadow-md);
+}
+
+.pane .findbar input {
+  width: 180px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--panel-solid);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.pane .findbar input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.pane .findbar .icon-btn {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-2);
+}
+
+.pane .findbar .icon-btn:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+.pane .findbar .find-hint {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.pane .zmodem-bar {
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  font-size: 11.5px;
+}
+
+.pane .zmodem-bar .zm-icon {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.pane .zmodem-bar .zm-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-hover);
+  color: var(--text);
+  font-size: 11px;
+  cursor: default;
+}
+
+.pane .zmodem-bar .zm-btn:hover {
+  background: var(--accent-soft);
+}
+
+/* Dark theme refinements where the tinted badges need brighter text. */
+[data-theme="dark"] #tabbar .tab-agent.working {
+  color: var(--warning);
+}
+
+[data-theme="dark"] #tabbar .tab-agent.idle {
+  color: var(--success);
+}
+
+[data-theme="dark"] #statusbar .status-seg.agent.working {
+  color: var(--warning);
+}
+
+[data-theme="dark"] #statusbar .status-seg.agent.idle {
+  color: var(--success);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #tabbar .tab,
+  #tabbar .tab-dot,
+  #tabbar .tab-close,
+  #panes .split-divider,
+  #panes .split-divider::before,
+  .pane-actions {
+    transition: none;
+  }
+
+  #tabbar .tab-dot.connecting,
+  #statusbar .agent-pill-dot,
+  #statusbar .led.connecting {
+    animation: none;
+  }
+}

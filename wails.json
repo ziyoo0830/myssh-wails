@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "myssh-wails",
+  "outputfilename": "MySSH-Wails",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "MySSH"
+  },
+  "info": {
+    "productName": "MySSH Wails 测试版",
+    "comments": "内存对比测试用，只做基础 SSH 终端"
+  }
+}

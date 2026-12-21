@@ -1,0 +1,471 @@
+/* ==========================================================================
+   SecureCRT 风格皮肤
+   经典 Windows 客户端观感：灰色工具条、方角、1px 实线边框、海军蓝选中色、
+   小号 Tahoma 字体、没有任何毛玻璃和圆角。通过 data-theme="crt" 启用。
+   ========================================================================== */
+
+html[data-theme='crt'] {
+  --font: Tahoma, 'Segoe UI', 'Microsoft YaHei', 'SimSun', sans-serif;
+  --font-mono: Consolas, 'Courier New', monospace;
+
+  --bg: #ece9d8;
+  --bg-elevated: #f0f0f0;
+  --panel: #f0f0f0;
+  --panel-solid: #ffffff;
+  --panel-hover: #e3e3e3;
+  --sidebar: #f0f0f0;
+
+  --text: #000000;
+  --text-2: #333333;
+  --text-3: #6b6b6b;
+  --muted: #6b6b6b;
+
+  --border: #9a9a9a;
+  --border-strong: #6f6f6f;
+  --hairline: #c8c8c8;
+  --hairline-strong: #9a9a9a;
+
+  --accent: #0a246a;
+  --accent-hover: #1c3a8f;
+  --accent-soft: #d6e2f5;
+
+  --control-bg: #ffffff;
+  --control-bg-hover: #f6f6f6;
+  --control-border: #7f9db9;
+  --window-sheen: transparent;
+
+  --shadow-sm: none;
+  --shadow-md: 2px 2px 3px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 3px 3px 6px rgba(0, 0, 0, 0.4);
+
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+
+  --blur: none;
+  --titlebar-bg: #ece9d8;
+  --menubar-bg: #ece9d8;
+  --popover-bg: #ffffff;
+}
+
+/* 关掉一切现代装饰 */
+html[data-theme='crt'] #sessionPanel,
+html[data-theme='crt'] #statusbar,
+html[data-theme='crt'] #tabbar,
+html[data-theme='crt'] .menu-dropdown,
+html[data-theme='crt'] .pane-actions,
+html[data-theme='crt'] #sidebarRail {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+html[data-theme='crt'] * {
+  letter-spacing: 0 !important;
+  -webkit-font-smoothing: auto;
+}
+
+html[data-theme='crt'] #app,
+html[data-theme='crt'] #main {
+  background: var(--bg);
+}
+
+/* ---------- 侧边栏 ---------- */
+html[data-theme='crt'] #sessionPanel {
+  background: #f0f0f0;
+  border-right: 1px solid var(--border);
+}
+html[data-theme='crt'] .panel-titlebar {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 6px;
+  background: linear-gradient(#fdfdfd, #e4e0d0);
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme='crt'] .panel-titlebar .panel-title,
+html[data-theme='crt'] .panel-titlebar .panel-session {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0a246a;
+}
+html[data-theme='crt'] .panel-head {
+  padding: 4px 4px 3px;
+  background: #f0f0f0;
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme='crt'] .panel-tab {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  font-size: 11px;
+  font-weight: 400;
+  color: #000;
+}
+html[data-theme='crt'] .panel-tab:hover {
+  background: #e3e3e3;
+  color: #000;
+}
+html[data-theme='crt'] .panel-tab.active {
+  background: #ffffff;
+  border-color: var(--border);
+  border-bottom-color: #ffffff;
+  color: #000;
+  font-weight: 700;
+}
+html[data-theme='crt'] .icon-btn {
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  color: #333;
+}
+html[data-theme='crt'] .icon-btn:hover {
+  background: #e3e3e3;
+  border-color: var(--border);
+}
+html[data-theme='crt'] .panel-cmd {
+  height: 22px;
+  border-radius: 0;
+  border: 1px solid var(--control-border);
+  background: #fff;
+  color: #333;
+  font-size: 11px;
+}
+html[data-theme='crt'] .panel-cmd .tb-kbd {
+  font-size: 10px;
+}
+
+/* 会话树 */
+html[data-theme='crt'] .tree-section {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0a246a;
+  letter-spacing: 0;
+  padding: 3px 4px;
+  background: #e4e0d0;
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme='crt'] .tree-row {
+  height: 20px;
+  border-radius: 0;
+  font-size: 11px;
+  color: #000;
+}
+html[data-theme='crt'] .tree-row:hover {
+  background: #e8f0fb;
+}
+html[data-theme='crt'] .tree-row.selected,
+html[data-theme='crt'] .tree-row.selected:hover {
+  background: #0a246a;
+  color: #ffffff;
+}
+html[data-theme='crt'] .tree-row.selected .node-sub,
+html[data-theme='crt'] .tree-row.selected .node-icon {
+  color: #dfe6f5;
+}
+
+/* ---------- 侧边栏里的菜单 / 工具 ---------- */
+html[data-theme='crt'] #sessionPanel #menubar .menu-root {
+  height: 22px;
+  border-radius: 0;
+  border-bottom: 1px solid #e2e2e2;
+  font-size: 11px;
+  color: #000;
+  padding: 0 6px;
+}
+html[data-theme='crt'] #sessionPanel #menubar .menu-root:hover {
+  background: #0a246a;
+  color: #fff;
+}
+html[data-theme='crt'] #sessionPanel #menubar .menu-root.open {
+  background: #d6e2f5;
+  color: #000;
+  font-weight: 700;
+}
+html[data-theme='crt'] #sessionPanel #menubar .menu-dropdown {
+  border-radius: 0;
+  border: 1px solid var(--border);
+  background: #fff;
+  padding: 2px;
+}
+html[data-theme='crt'] .menu-dropdown .menu-item {
+  height: 22px;
+  border-radius: 0;
+  font-size: 11px;
+  padding: 0 6px;
+}
+html[data-theme='crt'] .menu-dropdown .menu-item:hover:not(.disabled) {
+  background: #0a246a;
+  color: #fff;
+}
+
+html[data-theme='crt'] #sessionPanel #toolbar .tb-btn {
+  height: 24px;
+  border-radius: 0;
+  border: 1px solid transparent;
+  font-size: 11px;
+  color: #000;
+  padding: 0 6px;
+}
+html[data-theme='crt'] #sessionPanel #toolbar .tb-btn:hover:not(:disabled) {
+  background: #d6e2f5;
+  border-color: var(--control-border);
+  color: #000;
+}
+html[data-theme='crt'] #sessionPanel #toolbar .tb-sep {
+  background: var(--border);
+}
+
+/* ---------- 标签栏 / 窗格 ---------- */
+html[data-theme='crt'] #tabbar {
+  height: 26px;
+  min-height: 26px;
+  padding: 2px 4px;
+  background: linear-gradient(#fdfdfd, #e4e0d0);
+  border-bottom: 1px solid var(--border);
+  gap: 2px;
+}
+html[data-theme='crt'] #tabbar .tab {
+  height: 21px;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 3px 3px 0 0;
+  background: #e4e0d0;
+  font-size: 11px;
+  color: #000;
+  padding: 0 8px;
+  max-width: 200px;
+}
+html[data-theme='crt'] #tabbar .tab.active {
+  background: #ffffff;
+  font-weight: 700;
+  box-shadow: none;
+  height: 22px;
+}
+html[data-theme='crt'] .pane-actions {
+  border-radius: 0;
+  border: 1px solid var(--border);
+  background: #ece9d8;
+  padding: 1px;
+}
+html[data-theme='crt'] .pane-actions .pane-host,
+html[data-theme='crt'] .pane-actions .pane-agent {
+  font-size: 10px;
+}
+html[data-theme='crt'] .pane-actions .pane-action {
+  border-radius: 0;
+}
+html[data-theme='crt'] .pane-actions .pane-action:hover {
+  background: #d6e2f5;
+}
+
+/* ---------- 状态栏 ---------- */
+html[data-theme='crt'] #statusbar {
+  height: 22px;
+  background: #ece9d8;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: #000;
+}
+html[data-theme='crt'] #statusbar .status-seg {
+  padding: 0 6px;
+  border-right: 1px solid #c8c8c8;
+}
+html[data-theme='crt'] #statusbar .status-seg:hover {
+  background: #e3e3e3;
+}
+
+/* ---------- 窗口按钮（无边框窗口） ---------- */
+html[data-theme='crt'] .wc-dot {
+  width: 13px;
+  height: 13px;
+  min-width: 13px;
+  border: 1px solid #7f7f7f;
+  border-radius: 2px;
+  box-shadow: none;
+  color: #000;
+}
+html[data-theme='crt'] .wc-dot.close { background: #e8a0a0; }
+html[data-theme='crt'] .wc-dot.min { background: #e8d79a; }
+html[data-theme='crt'] .wc-dot.zoom { background: #a8d8a8; }
+
+/* 收起后的窄条 */
+html[data-theme='crt'] #sidebarRail {
+  background: #ece9d8;
+  border-right: 1px solid var(--border);
+}
+html[data-theme='crt'] #sidebarRail .rail-tab {
+  border-radius: 0;
+  color: #333;
+}
+html[data-theme='crt'] #sidebarRail .rail-tab:hover {
+  background: #d6e2f5;
+  color: #000;
+}
+html[data-theme='crt'] #sidebarRail .rail-tab.active {
+  background: #0a246a;
+  color: #fff;
+}
+html[data-theme='crt'] #sidebarRail .rail-expand {
+  border-radius: 0;
+  background: #e4e0d0;
+  border: 1px solid var(--border);
+  color: #000;
+}
+
+/* ---------- 对话框 / 表单 ---------- */
+html[data-theme='crt'] .dialog.sheet {
+  border-radius: 0;
+  border: 1px solid #4a4a4a;
+  background: #f0f0f0;
+  box-shadow: 3px 3px 6px rgba(0, 0, 0, 0.4);
+}
+html[data-theme='crt'] .dialog-title {
+  background: linear-gradient(90deg, #0a246a, #a6caf0);
+  color: #fff;
+  font-weight: 700;
+  font-size: 11px;
+  padding: 4px 6px;
+}
+html[data-theme='crt'] .dialog-title .dlg-close {
+  color: #fff;
+  border-radius: 0;
+}
+html[data-theme='crt'] .dialog-body {
+  font-size: 11px;
+  color: #000;
+}
+html[data-theme='crt'] .dialog-footer {
+  background: #ece9d8;
+  border-top: 1px solid var(--border);
+}
+html[data-theme='crt'] .btn,
+html[data-theme='crt'] .dlg-btn {
+  height: 22px;
+  border-radius: 0;
+  border: 1px solid #7f9db9;
+  background: linear-gradient(#ffffff, #e4e0d0);
+  color: #000;
+  font-size: 11px;
+  font-weight: 400;
+  box-shadow: none;
+}
+html[data-theme='crt'] .btn:hover,
+html[data-theme='crt'] .dlg-btn:hover {
+  background: linear-gradient(#ffffff, #d6e2f5);
+}
+html[data-theme='crt'] .btn.primary,
+html[data-theme='crt'] .dlg-btn.primary {
+  background: linear-gradient(#ffffff, #e4e0d0);
+  color: #000;
+  font-weight: 700;
+  border: 1px solid #0a246a;
+}
+html[data-theme='crt'] input[type='text'],
+html[data-theme='crt'] input[type='password'],
+html[data-theme='crt'] input[type='number'],
+html[data-theme='crt'] input[type='search'],
+html[data-theme='crt'] select,
+html[data-theme='crt'] textarea {
+  border-radius: 0;
+  border: 1px solid var(--control-border);
+  background: #fff;
+  font-family: var(--font);
+  font-size: 11px;
+}
+html[data-theme='crt'] input:focus,
+html[data-theme='crt'] select:focus,
+html[data-theme='crt'] textarea:focus {
+  outline: 1px dotted #000;
+  box-shadow: none;
+  border-color: var(--control-border);
+}
+html[data-theme='crt'] .settings-row,
+html[data-theme='crt'] .settings-group-title {
+  font-size: 11px;
+}
+html[data-theme='crt'] .settings-segmented {
+  border-radius: 0;
+  background: #e4e0d0;
+  padding: 1px;
+}
+html[data-theme='crt'] .settings-seg {
+  border-radius: 0;
+  font-size: 11px;
+  height: 22px;
+}
+html[data-theme='crt'] .settings-seg.active {
+  background: #0a246a;
+  color: #fff;
+  box-shadow: none;
+}
+html[data-theme='crt'] .settings-switch {
+  border-radius: 0;
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+}
+html[data-theme='crt'] .settings-switch::after {
+  display: none;
+}
+html[data-theme='crt'] .settings-switch:checked {
+  background: #fff;
+}
+
+/* 首页 */
+html[data-theme='crt'] .welcome-card {
+  border-radius: 0;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  box-shadow: none;
+}
+html[data-theme='crt'] .welcome-card h1 {
+  font-size: 18px;
+  color: #0a246a;
+}
+html[data-theme='crt'] .welcome-tips-list kbd {
+  border-radius: 0;
+  background: #f0f0f0;
+  border-color: #9a9a9a;
+  font-family: var(--font);
+}
+
+/* 提高优先级：macos.css 里有 #sessionPanel .panel-tab 之类的 ID 选择器 */
+html[data-theme='crt'] #sessionPanel .panel-tab {
+  border-radius: 0;
+  height: 22px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #000;
+  background: transparent;
+  border: 1px solid transparent;
+}
+html[data-theme='crt'] #sessionPanel .panel-tab:hover { background: #e3e3e3; }
+html[data-theme='crt'] #sessionPanel .panel-tab.active {
+  background: #ffffff;
+  border-color: var(--border);
+  border-bottom-color: #ffffff;
+  color: #000;
+  font-weight: 700;
+}
+html[data-theme='crt'] #sessionPanel .icon-btn { border-radius: 0; }
+html[data-theme='crt'] #sessionPanel .panel-cmd { border-radius: 0; }
+html[data-theme='crt'] #sessionPanel #menubar .menu-root { border-radius: 0; }
+html[data-theme='crt'] #sessionPanel #toolbar .tb-btn { border-radius: 0; }
+html[data-theme='crt'] #tabbar .tab { border-radius: 3px 3px 0 0; }
+html[data-theme='crt'] #statusbar .status-seg { border-radius: 0; }
+html[data-theme='crt'] #statusbar { background: #ece9d8; }
+html[data-theme='crt'] #sidebarRail .rail-tab { border-radius: 0; }
+html[data-theme='crt'] #sidebarRail .rail-expand { border-radius: 0; }
+html[data-theme='crt'] .pane-actions { border-radius: 0; }
+html[data-theme='crt'] .menu-dropdown { border-radius: 0; }
+html[data-theme='crt'] .dialog.sheet { border-radius: 0; }
+html[data-theme='crt'] .settings-row { border-radius: 0; background: #fff; }
+html[data-theme='crt'] .welcome-card { border-radius: 0; }
+html[data-theme='crt'] .zmodem-bar { border-radius: 0; }
+html[data-theme='crt'] .zmodem-bar .zm-bar { border-radius: 0; }
+html[data-theme='crt'] .zmodem-bar .zm-bar i { border-radius: 0; background: #0a246a; }
+html[data-theme='crt'] .welcome-tips-list li { font-size: 11px; }

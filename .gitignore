@@ -1,0 +1,14 @@
+# Build output
+build/bin/
+frontend/dist/
+
+# Dependencies
+frontend/node_modules/
+
+# Binaries
+*.exe
+*.dll
+!WebView2Loader.dll
+
+# Go build cache
+*.test

@@ -1,0 +1,254 @@
+/* Menu bar — icons in menu rows and collapsed / expanded polish.
+ *
+ * Loaded after styles.css and theme.css (via MenuBar.jsx), so these rules
+ * refine the chrome with the Apple-style tokens without touching them.
+ */
+
+/* ================================================================== */
+/* 1. wrapper: both bars stay mounted, cross-fade in 150ms             */
+/* ================================================================== */
+#menubarWrap {
+  height: var(--menubar-h);
+  flex: 0 0 auto;
+  transition: height 0.15s var(--ease, cubic-bezier(0.32, 0.72, 0, 1));
+}
+#menubarWrap.collapsed {
+  height: 30px;
+}
+
+#menubar,
+#commandBar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 100%;
+  transition:
+    opacity 0.15s var(--ease, cubic-bezier(0.32, 0.72, 0, 1)),
+    transform 0.15s var(--ease, cubic-bezier(0.32, 0.72, 0, 1)),
+    visibility 0s linear 0.15s;
+}
+
+/* inactive bar: faded out, lifted 4px, and removed from the hit-test tree */
+#app:not(.menubar-collapsed) #commandBar,
+#app.menubar-collapsed #menubar {
+  opacity: 0;
+  transform: translateY(-4px);
+  visibility: hidden;
+  pointer-events: none;
+}
+/* active bar: fades in immediately */
+#app:not(.menubar-collapsed) #menubar,
+#app.menubar-collapsed #commandBar {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+/* theme.css hides the collapsed #menubar; keep it mounted so it can fade */
+#app.menubar-collapsed #menubar {
+  display: flex;
+}
+
+/* ================================================================== */
+/* 2. menu rows: 20px icon column + right-aligned check state          */
+/* ================================================================== */
+#menubar .menu-dropdown {
+  min-width: 244px;
+}
+
+#menubar .menu-item {
+  justify-content: flex-start;
+  gap: 8px;
+  height: 26px;
+  padding: 0 9px;
+}
+
+#menubar .menu-item .menu-icon {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted, #86868b);
+}
+#menubar .menu-item .menu-icon svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+#menubar .menu-item:hover .menu-icon {
+  color: inherit;
+}
+#menubar .menu-item.disabled .menu-icon {
+  opacity: 0.55;
+}
+
+#menubar .menu-item .menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#menubar .menu-item .shortcut {
+  margin-left: auto;
+}
+
+/* the check mark lives on the right now, in its own always-reserved slot */
+#menubar .menu-item .menu-state {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent, #0a84ff);
+}
+#menubar .menu-item .menu-state svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+#menubar .menu-item:hover .menu-state {
+  color: inherit;
+}
+#menubar .menu-item.checked::before {
+  display: none;
+}
+
+/* ================================================================== */
+/* 3. collapsed command bar                                            */
+/* ================================================================== */
+#commandBar {
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 8px;
+}
+
+#commandBar .command-bar-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 22px;
+  max-width: min(46vw, 380px);
+  padding: 0 10px 0 9px;
+  margin-left: auto;
+}
+#commandBar .command-bar-btn svg {
+  width: 14px;
+  height: 14px;
+}
+#commandBar .command-bar-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: auto;
+}
+
+.command-divider {
+  flex: 0 0 1px;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--border, rgba(0, 0, 0, 0.08));
+}
+.command-divider-end {
+  margin-right: 2px;
+}
+
+.command-action {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 6px);
+  background: transparent;
+  color: var(--muted, #86868b);
+  cursor: default;
+  transition:
+    background 0.12s var(--ease, cubic-bezier(0.32, 0.72, 0, 1)),
+    color 0.12s var(--ease, cubic-bezier(0.32, 0.72, 0, 1)),
+    border-color 0.12s var(--ease, cubic-bezier(0.32, 0.72, 0, 1));
+}
+.command-action svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.command-action:hover {
+  background: var(--hover, rgba(0, 0, 0, 0.04));
+  color: var(--text, #1d1d1f);
+  border-color: var(--border, rgba(0, 0, 0, 0.08));
+}
+.command-action:active {
+  background: var(--accent-soft, rgba(10, 132, 255, 0.12));
+  color: var(--accent, #0a84ff);
+}
+.command-action:focus-visible,
+.menubar-collapse:focus-visible {
+  outline: 2px solid var(--accent, #0a84ff);
+  outline-offset: 1px;
+}
+.command-expand {
+  color: var(--text-2, #515154);
+}
+
+.menubar-collapse {
+  width: 24px;
+  height: 22px;
+}
+.menubar-collapse svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ================================================================== */
+/* 4. reduced motion                                                   */
+/* ================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  #menubarWrap,
+  #menubar,
+  #commandBar {
+    transition: none;
+  }
+}
+
+/* ---------- 窄屏：收起时把顶部整行压到最低 ---------- */
+#app.menubar-collapsed #commandBar {
+  height: 26px;
+  min-height: 26px;
+}
+#app.menubar-collapsed #commandBar .command-bar-btn { height: 20px; }
+#app.menubar-collapsed #commandBar .command-action { height: 20px; width: 20px; }
+#app.menubar-collapsed #tabbar { min-height: 30px; }
+
+/* 收起态：命令栏也一并压成一条 14px 的细条，只保留展开按钮 */
+#app.menubar-collapsed #commandBar {
+  height: 14px;
+  min-height: 14px;
+  padding: 0 4px;
+  gap: 0;
+}
+#app.menubar-collapsed #commandBar .command-bar-btn,
+#app.menubar-collapsed #commandBar .command-actions,
+#app.menubar-collapsed #commandBar .command-divider { display: none; }
+#app.menubar-collapsed #commandBar .command-expand {
+  margin-left: auto;
+  width: 30px;
+  height: 12px;
+  border-radius: 6px;
+}
+#app.menubar-collapsed #commandBar .command-expand svg { width: 11px; height: 11px; }

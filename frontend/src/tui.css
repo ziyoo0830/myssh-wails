@@ -1,0 +1,385 @@
+/* ==========================================================================
+   TUI 皮肤（终端 / Tux 风格）
+   黑底、等宽字体、方角、1px 边框、绿色强调色，没有任何毛玻璃和圆角。
+   通过 data-theme="tui" 启用；终端配色仍是 Traditional。
+   ========================================================================== */
+
+html[data-theme='tui'] {
+  --font: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Microsoft YaHei', 'PingFang SC', monospace;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+
+  --bg: #0a0c0a;
+  --bg-elevated: #0f120f;
+  --panel: #0d100d;
+  --panel-solid: #0d100d;
+  --panel-hover: #17201a;
+  --sidebar: #0c0f0c;
+
+  --text: #c9d6c4;
+  --text-2: #9fb29a;
+  --text-3: #6f8069;
+  --muted: #6f8069;
+
+  --border: #2b3529;
+  --border-strong: #3d4a3a;
+  --hairline: #222a20;
+  --hairline-strong: #33402f;
+
+  --accent: #7ee787;
+  --accent-hover: #a5f3a0;
+  --accent-soft: rgba(126, 231, 135, 0.14);
+  --danger: #ff7b72;
+  --warning: #e3b341;
+  --success: #7ee787;
+  --info: #79c0ff;
+
+  --control-bg: #121612;
+  --control-bg-hover: #1a2119;
+  --control-border: #33402f;
+  --window-sheen: transparent;
+
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+
+  --blur: none;
+  --titlebar-bg: #0c0f0c;
+  --menubar-bg: #0c0f0c;
+  --popover-bg: #0d100d;
+}
+
+/* 去掉一切现代装饰 */
+html[data-theme='tui'] #sessionPanel,
+html[data-theme='tui'] #statusbar,
+html[data-theme='tui'] #tabbar,
+html[data-theme='tui'] .menu-dropdown,
+html[data-theme='tui'] .pane-actions,
+html[data-theme='tui'] #sidebarRail {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+html[data-theme='tui'] * {
+  letter-spacing: 0 !important;
+  -webkit-font-smoothing: auto;
+}
+
+html[data-theme='tui'] #app,
+html[data-theme='tui'] #main {
+  background: var(--bg);
+}
+html[data-theme='tui'] body {
+  background: var(--bg);
+}
+
+/* 欢迎页：默认是浅色渐变 + 白卡片，这里换成黑底 */
+html[data-theme='tui'] #welcome,
+html[data-theme='tui'] .pane.pane-empty #welcome {
+  background: var(--bg);
+}
+html[data-theme='tui'] .welcome-card,
+html[data-theme='tui'] .pane.pane-empty .welcome-card {
+  background: var(--panel-solid);
+  border: 1px solid var(--border);
+  box-shadow: none;
+  border-radius: 0;
+}
+html[data-theme='tui'] .welcome-card h1 {
+  color: var(--accent);
+  font-size: 17px;
+}
+html[data-theme='tui'] .welcome-card p,
+html[data-theme='tui'] .welcome-tips {
+  color: var(--text-2);
+}
+html[data-theme='tui'] .welcome-tips {
+  border-top: 1px solid var(--border);
+}
+html[data-theme='tui'] .welcome-tips kbd {
+  background: var(--control-bg);
+  border-color: var(--control-border);
+  color: var(--text);
+  border-radius: 0;
+  border-bottom-width: 1px;
+}
+html[data-theme='tui'] .welcome-logo {
+  color: var(--accent);
+}
+
+/* 欢迎页按钮（不在 dialog 里） */
+html[data-theme='tui'] .btn {
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  color: var(--text);
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-theme='tui'] .btn:hover {
+  background: var(--control-bg-hover);
+  border-color: var(--accent);
+}
+html[data-theme='tui'] .btn.primary {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---------- 标题栏 / 菜单条 ---------- */
+html[data-theme='tui'] #titlebar {
+  background: var(--titlebar-bg);
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme='tui'] #titlebar .titlebar-title,
+html[data-theme='tui'] #titlebar .titlebar-session {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+/* ---------- 侧边栏 ---------- */
+html[data-theme='tui'] #sessionPanel {
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+}
+html[data-theme='tui'] .panel-titlebar {
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  padding: 0 8px;
+}
+html[data-theme='tui'] .panel-titlebar .panel-title,
+html[data-theme='tui'] .panel-titlebar .panel-session {
+  font-size: 11px;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.08em !important;
+}
+html[data-theme='tui'] .panel-head {
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 4px 3px;
+}
+html[data-theme='tui'] .panel-tab {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  font-size: 11px;
+  color: var(--text-2);
+  background: transparent;
+}
+html[data-theme='tui'] .panel-tab:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+html[data-theme='tui'] .panel-tab.active {
+  background: var(--panel-solid);
+  border-color: var(--border);
+  border-bottom-color: var(--panel-solid);
+  color: var(--accent);
+}
+html[data-theme='tui'] .icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 0;
+  color: var(--text-2);
+}
+html[data-theme='tui'] .icon-btn:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+/* 会话树 */
+html[data-theme='tui'] .tree-row {
+  height: 24px;
+  border-radius: 0;
+  font-size: 12px;
+}
+html[data-theme='tui'] .tree-row:hover {
+  background: var(--panel-hover);
+}
+html[data-theme='tui'] .tree-row.selected,
+html[data-theme='tui'] .tree-row.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ---------- 标签页 / 工具条 ---------- */
+html[data-theme='tui'] #tabbar {
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme='tui'] .tab {
+  border-radius: 0;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+html[data-theme='tui'] .tab.active {
+  background: var(--panel-solid);
+  border-color: var(--border);
+  color: var(--accent);
+}
+html[data-theme='tui'] #toolbar {
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme='tui'] .tb-btn,
+html[data-theme='tui'] .toolbar-btn {
+  height: 26px;
+  border-radius: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+html[data-theme='tui'] .tb-btn:hover,
+html[data-theme='tui'] .toolbar-btn:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+/* ---------- 状态栏 ---------- */
+html[data-theme='tui'] #statusbar {
+  background: var(--sidebar);
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* ---------- 弹窗 ---------- */
+html[data-theme='tui'] .overlay {
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: none;
+}
+html[data-theme='tui'] .overlay .dialog {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-theme='tui'] .overlay .dialog .dialog-titlebar {
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  height: 34px;
+}
+html[data-theme='tui'] .overlay .dialog .dialog-title {
+  font-size: 12px;
+  color: var(--accent);
+}
+html[data-theme='tui'] .overlay .dialog .dialog-body {
+  background: var(--panel-solid);
+}
+html[data-theme='tui'] .overlay .dialog .dialog-footer {
+  background: var(--sidebar);
+  border-top: 1px solid var(--border);
+}
+
+/* ---------- 表单控件 ---------- */
+html[data-theme='tui'] .overlay .dialog .form-row input:not([type='checkbox']),
+html[data-theme='tui'] .overlay .dialog .form-row select,
+html[data-theme='tui'] .overlay .dialog textarea,
+html[data-theme='tui'] .overlay .dialog .btn {
+  border-radius: 0;
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  color: var(--text);
+  box-shadow: none;
+}
+html[data-theme='tui'] .overlay .dialog .form-row input:focus,
+html[data-theme='tui'] .overlay .dialog .form-row select:focus,
+html[data-theme='tui'] .overlay .dialog textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+html[data-theme='tui'] .overlay .dialog .btn {
+  height: 28px;
+  min-width: 64px;
+  font-size: 12px;
+}
+html[data-theme='tui'] .overlay .dialog .btn:hover {
+  background: var(--control-bg-hover);
+  border-color: var(--accent);
+}
+html[data-theme='tui'] .overlay .dialog .btn.primary {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+html[data-theme='tui'] .overlay .dialog .btn.primary:hover {
+  background: var(--accent);
+  color: #06120a;
+}
+
+/* ---------- 菜单 / 右键菜单 ---------- */
+html[data-theme='tui'] .menu-dropdown,
+html[data-theme='tui'] #contextMenu {
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-theme='tui'] .menu-item:hover,
+html[data-theme='tui'] #contextMenu .menu-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ---------- agent 面板 ---------- */
+html[data-theme='tui'] .hermes-row {
+  border-radius: 0;
+  background: var(--panel-solid);
+  border-color: var(--border);
+}
+html[data-theme='tui'] .hermes-state,
+html[data-theme='tui'] .hermes-kind,
+html[data-theme='tui'] .hermes-hosttag {
+  border-radius: 0;
+}
+html[data-theme='tui'] .hermes-question {
+  border-radius: 0;
+}
+html[data-theme='tui'] .hermes-compose textarea {
+  border-radius: 0;
+}
+
+/* ---------- 窗格右上角：状态 + 时长（idle 8s） ---------- */
+/* 直接并进已有的 pane-host / pane-agent 那一行，不额外占高度 */
+html[data-theme='tui'] .pane .pane-agent-time {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme='tui'] .pane .pane-agent-time.working {
+  color: var(--accent);
+}
+html[data-theme='tui'] .pane .pane-agent-time.blocked {
+  color: var(--warning);
+}
+html[data-theme='tui'] .pane .pane-agent-time.done {
+  color: var(--accent);
+}
+html[data-theme='tui'] .pane .pane-agent-time.error {
+  color: var(--danger);
+}
+
+/* ---------- 欢迎页 ---------- */
+html[data-theme='tui'] #welcome .welcome-card,
+html[data-theme='tui'] #welcome .welcome-session {
+  border-radius: 0;
+  background: var(--panel-solid);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+html[data-theme='tui'] #welcome .welcome-session:hover {
+  border-color: var(--accent);
+}

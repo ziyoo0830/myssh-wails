@@ -1,0 +1,1212 @@
+/*
+ * Apple-inspired sidebar, pane list, agent center and agent detail surfaces.
+ *
+ * Everything here is scoped to the sidebar components (SessionPanel /
+ * AgentCenter / AgentDetail) and only consumes the design tokens declared in
+ * theme.css.  It is loaded after styles.css so the old Win32-flavoured rules in
+ * styles.css are intentionally overridden.
+ */
+
+/* ------------------------------------------------------------------ */
+/* Sidebar shell                                                       */
+/* ------------------------------------------------------------------ */
+
+#sessionPanel {
+  width: 232px;
+  min-width: 200px;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  background: var(--sidebar);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border-right: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Panel head + macOS segmented control                                */
+/* ------------------------------------------------------------------ */
+
+#sessionPanel .panel-head {
+  height: auto;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 8px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+
+#sessionPanel .panel-tabs {
+  flex: 1 1 100%;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--panel-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+#sessionPanel .panel-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 22px;
+  cursor: default;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+#sessionPanel .panel-tab:hover:not(.active) {
+  color: var(--text-2);
+  background: var(--panel-hover);
+}
+
+#sessionPanel .panel-tab.active {
+  margin: 0;
+  background: var(--panel-solid);
+  color: var(--text);
+  font-weight: 600;
+  border-color: transparent;
+  box-shadow: var(--shadow-sm);
+}
+
+#sessionPanel .panel-actions {
+  flex: 1 1 100%;
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+#sessionPanel .icon-btn {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+}
+
+#sessionPanel .icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+#sessionPanel .icon-btn:hover {
+  background: var(--panel-hover);
+  border-color: transparent;
+  color: var(--text);
+}
+
+#sessionPanel .icon-btn:active {
+  background: var(--border);
+}
+
+/* ------------------------------------------------------------------ */
+/* Session tree                                                        */
+/* ------------------------------------------------------------------ */
+
+#sessionPanel #sessionTree {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 2px 8px 16px;
+}
+
+
+
+#sessionPanel .tree-row {
+  height: 28px;
+  gap: 7px;
+  margin: 1px 0;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text-2);
+  cursor: default;
+  white-space: nowrap;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+#sessionPanel .tree-row:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+#sessionPanel .tree-row.selected {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: transparent;
+}
+
+#sessionPanel .tree-row.selected:hover {
+  background: var(--accent-soft);
+}
+
+#sessionPanel .tree-row .twisty {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+#sessionPanel .tree-row .twisty svg {
+  width: 12px;
+  height: 12px;
+}
+
+#sessionPanel .tree-row .node-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+#sessionPanel .tree-row .node-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+#sessionPanel .tree-row .node-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+#sessionPanel .tree-row .node-sub {
+  flex: 0 1 auto;
+  max-width: 55%;
+  margin-left: auto;
+  padding-left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+#sessionPanel .tree-session .node-icon {
+  color: var(--accent);
+}
+
+#sessionPanel .tree-session.connected .node-icon {
+  color: var(--success);
+}
+
+#sessionPanel .tree-folder .node-icon {
+  color: var(--warning);
+}
+
+#sessionPanel .tree-folder .node-label {
+  color: var(--text-2);
+}
+
+#sessionPanel .tree-empty {
+  padding: 24px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+  text-align: center;
+}
+
+/* The drag handle between sidebar and workarea. */
+#splitter {
+  width: 6px;
+  background: transparent;
+  transition: background-color 0.15s var(--ease);
+}
+
+#splitter:hover {
+  background: var(--accent-soft);
+}
+
+/* ------------------------------------------------------------------ */
+/* Pane / agent list                                                   */
+/* ------------------------------------------------------------------ */
+
+#panePanel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#panePanel .pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+
+#panePanel .pane-head-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* 通知 is a small pill switch. */
+#panePanel .pane-notify {
+  position: relative;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 10px 0 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+#panePanel .pane-notify::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+#panePanel .pane-notify:hover {
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+#panePanel .pane-notify.on {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+
+#panePanel .pane-notify.on::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+#panePanel .pane-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+
+#panePanel .pane-summary .count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+#panePanel .pane-summary .count i {
+  width: 7px;
+  height: 7px;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+#panePanel .pane-summary .count.blocked i {
+  background: var(--danger);
+}
+
+#panePanel .pane-summary .count.working i {
+  background: var(--warning);
+}
+
+#panePanel .pane-summary .count.done i {
+  background: var(--accent);
+}
+
+#panePanel .pane-summary .count.idle i {
+  background: var(--success);
+}
+
+#panePanel .pane-list {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  padding: 8px 10px 14px;
+}
+
+#panePanel .pane-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+#panePanel .pane-row:hover {
+  background: var(--panel-solid);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Attention rows get a hairline state bar plus a subtle tint. */
+#panePanel .pane-row.attention {
+  background: var(--panel-hover);
+}
+
+#panePanel .pane-row.attention[data-state='blocked'] {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+#panePanel .pane-row.attention[data-state='done'] {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+#panePanel .pane-row.active {
+  background: var(--panel-solid);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+}
+
+#panePanel .pane-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+#panePanel .pane-dot.working {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--panel-hover);
+  animation: sidebar-pulse 1.6s ease-in-out infinite;
+}
+
+#panePanel .pane-dot.blocked {
+  background: var(--danger);
+}
+
+#panePanel .pane-dot.done {
+  background: var(--accent);
+}
+
+#panePanel .pane-dot.idle {
+  background: var(--success);
+}
+
+#panePanel .pane-dot.stopped,
+#panePanel .pane-dot.unknown {
+  background: var(--muted);
+}
+
+#panePanel .pane-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#panePanel .pane-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+#panePanel .pane-agent {
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+#panePanel .pane-agent .state {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 7px;
+  margin-left: 2px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: 1px;
+}
+
+#panePanel .pane-agent .state.working {
+  color: var(--warning);
+}
+
+#panePanel .pane-agent .state.blocked {
+  color: var(--danger);
+}
+
+#panePanel .pane-agent .state.done {
+  color: var(--accent);
+}
+
+#panePanel .pane-agent .state.idle {
+  color: var(--success);
+}
+
+#panePanel .pane-agent-label {
+  color: var(--text-2);
+  cursor: text;
+}
+
+#panePanel .pane-agent-label:hover {
+  color: var(--accent);
+  text-decoration: underline dotted;
+}
+
+#panePanel .pane-read {
+  flex: 0 0 auto;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 20px;
+  cursor: pointer;
+  transition: box-shadow 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+
+#panePanel .pane-read:hover {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+#panePanel .pane-empty {
+  padding: 24px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent center                                                        */
+/* ------------------------------------------------------------------ */
+
+#agentPanel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-family: var(--font);
+}
+
+#agentPanel .agent-toolbar {
+  display: flex;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+
+#agentPanel .agent-toolbar select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 26px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--panel-solid);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%2386868b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M1 1l4 4 4-4'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 10px 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+#agentPanel .agent-toolbar select:hover {
+  border-color: var(--border-strong);
+}
+
+#agentPanel .agent-toolbar select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+#agentPanel #agentWatch {
+  flex: 0 0 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--panel-solid);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+#agentPanel #agentWatch:hover {
+  background: var(--bg-elevated);
+}
+
+#agentPanel #agentWatch.primary {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+  box-shadow: none;
+}
+
+#agentPanel .agent-hint {
+  margin: 0 12px 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-hover);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+#agentPanel .agent-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 6px;
+}
+
+#agentPanel .agent-section-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+#agentPanel .agent-section-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+#agentPanel .agent-list {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 0 12px 16px;
+}
+
+#agentList > .agent-hint {
+  margin: 4px 0 0;
+  border: 1px dashed var(--border);
+  background: transparent;
+  text-align: center;
+}
+
+#agentPanel .agent-card {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  cursor: default;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+#agentPanel .agent-card:hover {
+  transform: translateY(-1px);
+  background: var(--panel-solid);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+#agentPanel .agent-card.selected {
+  background: var(--panel-solid);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-sm);
+}
+
+#agentPanel .agent-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+#agentPanel .agent-dot.working {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--panel-hover);
+  animation: sidebar-pulse 1.6s ease-in-out infinite;
+}
+
+#agentPanel .agent-dot.blocked {
+  background: var(--danger);
+}
+
+#agentPanel .agent-dot.done {
+  background: var(--accent);
+}
+
+#agentPanel .agent-dot.idle {
+  background: var(--success);
+}
+
+#agentPanel .agent-dot.stopped {
+  background: var(--muted);
+}
+
+#agentPanel .agent-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#agentPanel .agent-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#agentPanel .agent-title > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#agentPanel .agent-status {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+#agentPanel .agent-status.working {
+  color: var(--warning);
+}
+
+#agentPanel .agent-status.blocked {
+  color: var(--danger);
+}
+
+#agentPanel .agent-status.done {
+  color: var(--accent);
+}
+
+#agentPanel .agent-status.idle {
+  color: var(--success);
+}
+
+#agentPanel .agent-status.stopped {
+  color: var(--muted);
+}
+
+#agentPanel .agent-meta {
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#agentPanel .agent-cmd {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+#agentPanel .agent-time {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent detail (right panel)                                          */
+/* ------------------------------------------------------------------ */
+
+#agentDetail {
+  width: 380px;
+  min-width: 300px;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border-left: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font);
+}
+
+#agentDetail[hidden] {
+  display: none;
+}
+
+#agentDetail .sftp-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: auto;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+
+#agentDetail .sftp-head .sftp-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+#agentDetail #agentName {
+  color: var(--text);
+  font-weight: 600;
+}
+
+#agentDetail .icon-btn {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+}
+
+#agentDetail .icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+#agentDetail .icon-btn:hover {
+  background: var(--panel-hover);
+  border-color: transparent;
+  color: var(--text);
+}
+
+#agentDetail .agent-summary {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px 12px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#agentDetail .agent-summary .sum-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+#agentDetail .agent-summary .sum-key {
+  flex: 0 0 52px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#agentDetail .agent-summary .sum-val {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+#agentDetail .agent-feed {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 12px;
+  background: transparent;
+  scroll-behavior: smooth;
+}
+
+#agentDetail .agent-feed > .agent-hint {
+  margin: 0;
+  padding: 20px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+#agentDetail .feed-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 94%;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-sm);
+}
+
+#agentDetail .feed-item.user {
+  align-self: flex-end;
+  margin-left: 24px;
+  background: var(--accent-soft);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+#agentDetail .feed-item.assistant {
+  align-self: flex-start;
+  margin-right: 24px;
+}
+
+#agentDetail .feed-item.tool,
+#agentDetail .feed-item.tool-result {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+#agentDetail .feed-role {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  width: fit-content;
+  height: 17px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--panel-hover);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-align: center;
+}
+
+#agentDetail .feed-role.user {
+  color: var(--accent);
+}
+
+#agentDetail .feed-role.assistant {
+  color: var(--success);
+}
+
+#agentDetail .feed-role.tool {
+  color: var(--warning);
+}
+
+#agentDetail .feed-role.tool-result {
+  color: var(--info);
+}
+
+#agentDetail .feed-role.raw,
+#agentDetail .feed-role.system {
+  color: var(--muted);
+}
+
+#agentDetail .feed-text {
+  max-height: 220px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#agentDetail .feed-text.tool {
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+#agentDetail .sftp-status {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 32px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared bits                                                         */
+/* ------------------------------------------------------------------ */
+
+#sessionPanel button:focus-visible,
+#agentPanel button:focus-visible,
+#agentPanel select:focus-visible,
+#agentDetail button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent);
+}
+
+@keyframes sidebar-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (max-width: 1100px) {
+  #agentDetail {
+    width: 340px;
+    min-width: 300px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #sessionPanel *,
+  #panePanel *,
+  #agentPanel *,
+  #agentDetail * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- collapsible sidebar ---------- */
+.panel-collapse { margin-left: 2px; }
+#sidebarRail {
+  flex: 0 0 16px;
+  width: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--sidebar);
+  -webkit-backdrop-filter: var(--blur, blur(20px));
+  backdrop-filter: var(--blur, blur(20px));
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 150ms var(--ease, ease), color 150ms var(--ease, ease);
+}
+#sidebarRail:hover { background: var(--accent-soft); color: var(--accent); }
+#sidebarRail svg { width: 14px; height: 14px; }
+#sidebarRail .rail-text {
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  margin-top: 4px;
+  user-select: none;
+}
+
+/* ---------- 侧边栏内的「菜单」与「工具」页签 ---------- */
+#sessionPanel .panel-head { flex-wrap: wrap; }
+#sessionPanel .panel-tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+}
+#sessionPanel .panel-tabs::-webkit-scrollbar { height: 0; }
+.panel-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.panel-nav {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 1px;
+}
+
+/* 菜单栏：竖排手风琴 */
+#sessionPanel #menubarWrap { width: 100%; }
+#sessionPanel #commandBar,
+#sessionPanel .menubar-collapse,
+#sessionPanel .menubar-spacer { display: none !important; }
+#sessionPanel #menubar {
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  gap: 1px;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+#sessionPanel #menubar .menu-root {
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  flex-wrap: wrap;
+}
+#sessionPanel #menubar .menu-root.open { height: auto; padding-bottom: 4px; }
+#sessionPanel #menubar .menu-root:hover { background: var(--panel-hover); color: var(--text); }
+#sessionPanel #menubar .menu-root.open { background: var(--accent-soft); color: var(--accent); }
+#sessionPanel #menubar .menu-dropdown {
+  position: static;
+  flex: 1 0 100%;
+  width: auto;
+  min-width: 0;
+  box-sizing: border-box;
+  left: auto;
+  top: auto;
+  margin: 2px 0 2px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-solid);
+  box-shadow: none;
+  transform: none;
+}
+#sessionPanel #menubar .menu-item { height: 26px; padding: 0 8px; border-radius: 6px; }
+#sessionPanel #menubar .submenu { position: static; margin: 2px 0 2px 12px; }
+
+/* 工具栏：竖排按钮 */
+#sessionPanel #toolbar {
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  gap: 1px;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+#sessionPanel #toolbar .tb-btn {
+  width: 100%;
+  height: 30px;
+  justify-content: flex-start;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+#sessionPanel #toolbar .tb-btn:hover:not(:disabled) { background: var(--panel-hover); color: var(--text); }
+#sessionPanel #toolbar .tb-btn svg { width: 15px; height: 15px; margin-right: 8px; }
+#sessionPanel #toolbar .tb-sep { width: 100%; height: 1px; margin: 4px 0; background: var(--border); }
+#sessionPanel #toolbar .tb-spacer { display: none; }
+#sessionPanel #toolbar .tb-filter { width: 100%; margin: 0 0 6px; }

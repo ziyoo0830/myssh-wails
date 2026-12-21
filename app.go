@@ -1,0 +1,323 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log"
+	"sync"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+/*
+ * App 是整个后端的总入口，所有前端能调用的方法都挂在这里。
+ *
+ * 设计要点：
+ *   - 前端通过 window.go.main.App.<Method>() 调用
+ *   - 每个窗格有独立的 SSH 会话，用 paneID 区分
+ *   - 终端数据通过 Wails 事件推给前端（terminal:<paneID>）
+ *   - 所有共享状态用 mutex 保护
+ */
+type App struct {
+	ctx context.Context
+
+	mu sync.RWMutex
+
+	// 各子模块（由对应的 .go 文件初始化）
+	panes   map[string]*paneState
+	// 存储层：读写 sessions.json / settings.json
+	store *storeLayer
+
+	// 关闭时清理用
+	closing bool
+}
+
+/* 一个窗格的运行时状态 */
+type paneState struct {
+	ID       string
+	Host     string
+	Port     int
+	Username string
+	Cols     int
+	Rows     int
+
+	// SSH 会话（由 ssh 模块管理）
+	conn   interface{}
+	writer func([]byte) error
+
+	// 回放缓冲：存原始字节，发送时才转 base64
+	buffer      [][]byte
+	bufferBytes int
+}
+
+const (
+	maxBufferBytesPerPane = 1 * 1024 * 1024  // 单窗格 1 MB
+	maxTotalBufferBytes   = 24 * 1024 * 1024 // 总计 24 MB
+	maxPanes              = 32
+)
+
+func NewApp() *App {
+	return &App{
+		panes: make(map[string]*paneState),
+	}
+}
+
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	log.Println("[MySSH] 启动")
+
+	if err := a.initStore(); err != nil {
+		log.Printf("[MySSH] 初始化存储失败: %v", err)
+	}
+}
+
+func (a *App) shutdown(ctx context.Context) {
+	a.mu.Lock()
+	a.closing = true
+	panes := a.panes
+	a.panes = make(map[string]*paneState)
+	a.mu.Unlock()
+
+	// 断开所有连接
+	for id := range panes {
+		a.closePaneInternal(id)
+	}
+	log.Println("[MySSH] 已退出")
+}
+
+func (a *App) beforeClose(ctx context.Context) bool {
+	return false // false = 允许关闭
+}
+
+/* ------------------------------------------------------------------ */
+/* 会话管理                                                            */
+/* ------------------------------------------------------------------ */
+
+// ListSessions 返回所有保存的会话
+func (a *App) ListSessions() (interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.listSessionsInternal()
+}
+
+// SaveSession 新建或更新会话
+func (a *App) SaveSession(s map[string]interface{}) (interface{}, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.saveSessionInternal(s)
+}
+
+// DeleteSession 删除会话
+func (a *App) DeleteSession(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.deleteSessionInternal(id)
+}
+
+// ReorderSessions 调整顺序
+func (a *App) ReorderSessions(payload map[string]interface{}) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reorderSessionsInternal(payload)
+}
+
+// SaveFolder 新建/更新文件夹
+func (a *App) SaveFolder(p map[string]interface{}) (interface{}, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.saveFolderInternal(p)
+}
+
+// DeleteFolder 删除文件夹
+func (a *App) DeleteFolder(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.deleteFolderInternal(id)
+}
+
+/* ------------------------------------------------------------------ */
+/* 设置                                                                */
+/* ------------------------------------------------------------------ */
+
+// GetSettings 读取应用设置
+func (a *App) GetSettings() (interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.getSettingsInternal()
+}
+
+// SetSettings 保存设置
+func (a *App) SetSettings(p map[string]interface{}) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.setSettingsInternal(p)
+}
+
+/* ------------------------------------------------------------------ */
+/* 窗格                                                                */
+/* ------------------------------------------------------------------ */
+
+// CreatePane 建立一个新的 SSH 窗格
+func (a *App) CreatePane(p map[string]interface{}) (interface{}, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if len(a.panes) >= maxPanes {
+		return nil, fmt.Errorf("窗格数量已达上限（%d）", maxPanes)
+	}
+	return a.createPaneInternal(p)
+}
+
+// ClosePane 关闭窗格
+func (a *App) ClosePane(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closePaneInternal(id)
+	return nil
+}
+
+// ListPanes 列出所有窗格
+func (a *App) ListPanes() interface{} {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	out := make([]map[string]interface{}, 0, len(a.panes))
+	for _, p := range a.panes {
+		out = append(out, map[string]interface{}{
+			"id":       p.ID,
+			"host":     p.Host,
+			"port":     p.Port,
+			"username": p.Username,
+			"cols":     p.Cols,
+			"rows":     p.Rows,
+		})
+	}
+	return out
+}
+
+// WritePane 把用户输入写进终端
+func (a *App) WritePane(p map[string]interface{}) error {
+	id, _ := p["id"].(string)
+	data, _ := p["data"].(string)
+
+	a.mu.RLock()
+	pane := a.panes[id]
+	a.mu.RUnlock()
+	if pane == nil || pane.writer == nil {
+		return fmt.Errorf("窗格 %s 不存在或未连接", id)
+	}
+	return pane.writer([]byte(data))
+}
+
+// ResizePane 调整终端大小
+func (a *App) ResizePane(p map[string]interface{}) error {
+	id, _ := p["id"].(string)
+	cols, _ := p["cols"].(float64)
+	rows, _ := p["rows"].(float64)
+
+	a.mu.RLock()
+	pane := a.panes[id]
+	a.mu.RUnlock()
+	if pane == nil {
+		return fmt.Errorf("窗格 %s 不存在", id)
+	}
+	return a.resizePaneInternal(pane, int(cols), int(rows))
+}
+
+/* ------------------------------------------------------------------ */
+/* 终端数据推送                                                        */
+/* ------------------------------------------------------------------ */
+
+/*
+ * pushTerminalData 把终端输出推给前端。
+ *
+ * 走 base64 是因为 Wails 的事件通道是 JSON，
+ * 直接传 []byte 会变成数字数组，体积膨胀 3 倍且丢精度。
+ */
+func (a *App) pushTerminalData(paneID string, data []byte) {
+	if a.ctx == nil || a.closing {
+		return
+	}
+
+	// 记进回放缓冲
+	a.appendBuffer(paneID, data)
+
+	payload, _ := json.Marshal(map[string]string{
+		"b64": base64.StdEncoding.EncodeToString(data),
+	})
+	runtime.EventsEmit(a.ctx, "terminal:"+paneID, string(payload))
+}
+
+/* appendBuffer 把输出记进回放缓冲，超出上限就淘汰最旧的 */
+func (a *App) appendBuffer(paneID string, data []byte) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	pane := a.panes[paneID]
+	if pane == nil {
+		return
+	}
+
+	// 复制一份，避免上游复用底层数组
+	chunk := make([]byte, len(data))
+	copy(chunk, data)
+
+	pane.buffer = append(pane.buffer, chunk)
+	pane.bufferBytes += len(chunk)
+
+	// 单窗格超限：丢最旧的
+	for pane.bufferBytes > maxBufferBytesPerPane && len(pane.buffer) > 1 {
+		old := pane.buffer[0]
+		pane.buffer = pane.buffer[1:]
+		pane.bufferBytes -= len(old)
+	}
+}
+
+/* pushTerminalClosed 通知前端连接断了 */
+func (a *App) pushTerminalClosed(paneID string, reason string) {
+	if a.ctx == nil {
+		return
+	}
+	runtime.EventsEmit(a.ctx, "terminal-closed:"+paneID, reason)
+}
+
+/* pushAgentState agent 状态变化 */
+func (a *App) pushAgentState(payload interface{}) {
+	if a.ctx == nil {
+		return
+	}
+	runtime.EventsEmit(a.ctx, "agent-state", payload)
+}
+
+/* ------------------------------------------------------------------ */
+/* 剪贴板                                                              */
+/* ------------------------------------------------------------------ */
+
+// WriteClipboard 写系统剪贴板
+func (a *App) WriteClipboard(text string) error {
+	return a.writeClipboardInternal(text)
+}
+
+// ReadClipboard 读系统剪贴板
+func (a *App) ReadClipboard() (string, error) {
+	return a.readClipboardInternal()
+}
+
+/* ------------------------------------------------------------------ */
+/* 主机密钥                                                            */
+/* ------------------------------------------------------------------ */
+
+// ListKnownHosts 列出已记录的主机密钥
+func (a *App) ListKnownHosts() (interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.listKnownHostsInternal()
+}
+
+// DeleteKnownHost 删除某台主机的密钥记录
+func (a *App) DeleteKnownHost(host string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.deleteKnownHostInternal(host)
+}
