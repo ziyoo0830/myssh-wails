@@ -27,8 +27,6 @@ type App struct {
 
 	// 各子模块（由对应的 .go 文件初始化）
 	panes   map[string]*paneState
-	// 存储层：读写 sessions.json / settings.json
-	store *storeLayer
 
 	// 关闭时清理用
 	closing bool

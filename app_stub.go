@@ -2,19 +2,7 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 )
-
-/*
- * storeLayer 是存储层的占位类型。
- *
- * 真正的实现会在 internal/store 包里（由 store-core 子任务产出），
- * 那时这里改成持有那个包的实例。
- */
-type storeLayer struct {
-	dataDir string
-}
 
 /*
  * 这个文件是各子模块的"接线处"。
@@ -22,72 +10,9 @@ type storeLayer struct {
  * 真正的实现在 internal/ 下的包里（ssh、sftp、store、agent），
  * 这里只做转接：把 App 上的方法映射到那些包。
  *
- * 现在先用桩实现让整个项目能编译，
- * 等子模块完成后逐个替换。
+ * 存储层已经接好了（见 app_store.go），
+ * 剩下 SSH / SFTP / ZMODEM 等子模块完成后逐个替换。
  */
-
-/* ---------------- 存储 ---------------- */
-
-func (a *App) initStore() error {
-	// TODO: 接入 internal/store
-	dir, err := dataDir()
-	if err != nil {
-		return err
-	}
-	return os.MkdirAll(dir, 0o755)
-}
-
-func dataDir() (string, error) {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(base, "MySSH", "data"), nil
-}
-
-func (a *App) listSessionsInternal() (interface{}, error) {
-	// TODO: 接入 internal/store
-	return map[string]interface{}{"sessions": []interface{}{}, "folders": []interface{}{}}, nil
-}
-
-func (a *App) saveSessionInternal(s map[string]interface{}) (interface{}, error) {
-	// TODO: 接入 internal/store
-	return s, nil
-}
-
-func (a *App) deleteSessionInternal(id string) error {
-	// TODO: 接入 internal/store
-	return nil
-}
-
-func (a *App) reorderSessionsInternal(payload map[string]interface{}) error {
-	// TODO: 接入 internal/store
-	return nil
-}
-
-func (a *App) saveFolderInternal(p map[string]interface{}) (interface{}, error) {
-	// TODO: 接入 internal/store
-	return p, nil
-}
-
-func (a *App) deleteFolderInternal(id string) error {
-	// TODO: 接入 internal/store
-	return nil
-}
-
-func (a *App) getSettingsInternal() (interface{}, error) {
-	// TODO: 接入 internal/store
-	return map[string]interface{}{
-		"theme":    "system",
-		"fontSize": 14,
-		"font":     "JetBrains Mono",
-	}, nil
-}
-
-func (a *App) setSettingsInternal(p map[string]interface{}) error {
-	// TODO: 接入 internal/store
-	return nil
-}
 
 /* ---------------- 窗格 / SSH ---------------- */
 
@@ -142,14 +67,30 @@ func (a *App) readClipboardInternal() (string, error) {
 	return "", nil
 }
 
+/* ---------------- 设置 ---------------- */
+
+func (a *App) getSettingsInternal() (interface{}, error) {
+	// TODO: 接入 internal/store 的 settings.go
+	return map[string]interface{}{
+		"theme":      "system",
+		"fontSize":   14,
+		"fontFamily": "JetBrains Mono",
+	}, nil
+}
+
+func (a *App) setSettingsInternal(p map[string]interface{}) error {
+	// TODO: 接入 internal/store 的 settings.go
+	return nil
+}
+
 /* ---------------- 主机密钥 ---------------- */
 
 func (a *App) listKnownHostsInternal() (interface{}, error) {
-	// TODO: 接入 internal/store
+	// TODO: 接入 internal/store 的 known_hosts
 	return []interface{}{}, nil
 }
 
 func (a *App) deleteKnownHostInternal(host string) error {
-	// TODO: 接入 internal/store
+	// TODO: 接入 internal/store 的 known_hosts
 	return nil
 }

@@ -80,6 +80,14 @@ func DataDir() string {
 
 // resolveDataDir 按优先级挑选数据目录（调用方需持有写锁）。
 func resolveDataDir() string {
+	// 0. SetDataDir 显式指定的目录最优先：一旦设置就只用它，不再自动探测。
+	if dir := strings.TrimSpace(overrideDir); dir != "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			return abs
+		}
+		return filepath.Clean(dir)
+	}
+
 	// 1. 环境变量优先，和 Node 版行为一致：MYSSH_DATA_DIR 一旦设置就直接用。
 	if env := strings.TrimSpace(os.Getenv(DataDirEnv)); env != "" {
 		if abs, err := filepath.Abs(env); err == nil {
