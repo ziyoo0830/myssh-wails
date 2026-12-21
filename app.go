@@ -52,6 +52,7 @@ type paneState struct {
 	 */
 	client interface{}
 	pane   interface{}
+	shell  interface{}
 	sftp   *sftp.Client
 	writer func([]byte) error
 

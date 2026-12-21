@@ -40,7 +40,7 @@ func (a *App) sftpFor(paneID string) (*sftp.Client, error) {
 		return nil, fmt.Errorf("窗格 %s 的连接类型异常", paneID)
 	}
 
-	c, err := sftp.NewClient(sshClient.SSH())
+	c, err := sftp.NewClient(sshClient.Conn())
 	if err != nil {
 		return nil, fmt.Errorf("创建 SFTP 会话失败: %w", err)
 	}

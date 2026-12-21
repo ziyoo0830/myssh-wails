@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"io"
 
 	"myssh-wails/internal/ssh"
 )
@@ -10,10 +12,10 @@ import (
  * SSH 接线。
  *
  * internal/ssh 提供：
- *   - Client：连接管理（认证、TOFU、重连）
- *   - Pane：单个 PTY 会话（终端流、resize、关闭）
+ *   - Client：连接管理（认证、TOFU、keepalive）
+ *   - Shell：单个 PTY 会话（Read/Write/Resize/Close）
  *
- * 每个窗格一个 Pane，终端输出通过 pushTerminalData 推给前端。
+ * 每个窗格一个 Shell，终端输出通过 pushTerminalData 推给前端。
  */
 
 /* sshConfig 连接参数（前端传来的精简形式） */
@@ -27,7 +29,7 @@ type sshConfig struct {
 	Term       string
 }
 
-/* createPaneInternal 创建窗格（不立即连接，等 bindSession） */
+/* createPaneInternal 创建窗格（不立即连接，等 BindPaneSession） */
 func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) {
 	id, _ := p["id"].(string)
 	if id == "" {
@@ -57,50 +59,48 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 
 /*
  * connectPane 建立 SSH 连接并启动 PTY。
- *
- * 前端调用 BindPaneSession 时走这里。
  */
 func (a *App) connectPane(paneID string, cfg sshConfig) error {
-	a.mu.Lock()
+	a.mu.RLock()
 	p := a.panes[paneID]
-	a.mu.Unlock()
+	a.mu.RUnlock()
 	if p == nil {
 		return fmt.Errorf("窗格 %s 不存在", paneID)
 	}
 
+	if cfg.Term == "" {
+		cfg.Term = "xterm-256color"
+	}
+	if cfg.Port == 0 {
+		cfg.Port = 22
+	}
+
 	// 建立连接
-	client, err := ssh.Dial(ssh.Config{
-		Host:     cfg.Host,
-		Port:     cfg.Port,
-		Username: cfg.Username,
-		Password: cfg.Password,
-		KeyPath:  cfg.KeyPath,
-		Term:     cfg.Term,
-	})
+	client, err := ssh.Dial(
+		context.Background(),
+		ssh.Config{
+			Host:     cfg.Host,
+			Port:     cfg.Port,
+			Username: cfg.Username,
+			Auth: ssh.AuthConfig{
+				Password:   cfg.Password,
+				KeyPath:    cfg.KeyPath,
+				Passphrase: cfg.Passphrase,
+			},
+			Term: cfg.Term,
+			Cols: p.Cols,
+			Rows: p.Rows,
+		},
+		ssh.DialOptions{
+			KnownHosts: ssh.NewFileKnownHosts(ssh.DefaultKnownHostsPath()),
+		},
+	)
 	if err != nil {
-		return err
+		return fmt.Errorf("连接失败: %w", err)
 	}
 
 	// 开 PTY
-	pane, err := client.OpenPane(ssh.PaneOptions{
-		Term: cfg.Term,
-		Cols: p.Cols,
-		Rows: p.Rows,
-		OnData: func(chunk []byte) {
-			// 推给前端
-			a.pushTerminalData(paneID, chunk)
-			// 喂给 agent 监控（解析 OSC 7501）
-			a.mu.RLock()
-			mon := p.monitor
-			a.mu.RUnlock()
-			if mon != nil {
-				mon.Write(chunk)
-			}
-		},
-		OnClose: func(reason string) {
-			a.pushTerminalClosed(paneID, reason)
-		},
-	})
+	shell, err := client.OpenShell()
 	if err != nil {
 		client.Close()
 		return fmt.Errorf("创建终端失败: %w", err)
@@ -108,14 +108,49 @@ func (a *App) connectPane(paneID string, cfg sshConfig) error {
 
 	a.mu.Lock()
 	p.client = client
-	p.pane = pane
-	p.writer = pane.Write
+	p.shell = shell
+	p.writer = func(data []byte) error {
+		_, err := shell.Write(data)
+		return err
+	}
 	p.Host = cfg.Host
 	p.Port = cfg.Port
 	p.Username = cfg.Username
 	a.mu.Unlock()
 
+	// 后台读输出
+	go a.pumpShell(paneID, shell)
+
 	return nil
+}
+
+/* pumpShell 把终端输出持续推给前端 */
+func (a *App) pumpShell(paneID string, shell *ssh.Shell) {
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := shell.Read(buf)
+		if n > 0 {
+			chunk := make([]byte, n)
+			copy(chunk, buf[:n])
+			a.pushTerminalData(paneID, chunk)
+
+			// 喂给 agent 监控（解析 OSC 7501）
+			a.mu.RLock()
+			mon := a.panes[paneID]
+			a.mu.RUnlock()
+			if mon != nil && mon.monitor != nil {
+				mon.monitor.Write(chunk)
+			}
+		}
+		if err != nil {
+			if err != io.EOF {
+				a.pushTerminalClosed(paneID, "连接已断开")
+			} else {
+				a.pushTerminalClosed(paneID, "会话已结束")
+			}
+			return
+		}
+	}
 }
 
 /* closePaneInternal 断开连接并清理 */
@@ -127,7 +162,7 @@ func (a *App) closePaneInternal(id string) {
 		return
 	}
 	client := p.client
-	pane := p.pane
+	shell := p.shell
 	sftpClient := p.sftp
 	monitor := p.monitor
 	a.mu.Unlock()
@@ -143,16 +178,16 @@ func (a *App) closePaneInternal(id string) {
 	}
 
 	// PTY
-	if pane != nil {
-		if pc, ok := pane.(*ssh.Pane); ok {
-			pc.Close()
+	if shell != nil {
+		if s, ok := shell.(*ssh.Shell); ok {
+			s.Close()
 		}
 	}
 
 	// SSH 连接
 	if client != nil {
-		if cc, ok := client.(*ssh.Client); ok {
-			cc.Close()
+		if c, ok := client.(*ssh.Client); ok {
+			c.Close()
 		}
 	}
 
@@ -162,7 +197,7 @@ func (a *App) closePaneInternal(id string) {
 		p.bufferBytes = 0
 		p.monitor = nil
 		p.sftp = nil
-		p.pane = nil
+		p.shell = nil
 		p.client = nil
 	}
 	delete(a.panes, id)
@@ -173,11 +208,11 @@ func (a *App) closePaneInternal(id string) {
 func (a *App) resizePaneInternal(p *paneState, cols, rows int) error {
 	p.Cols = cols
 	p.Rows = rows
-	if p.pane == nil {
+	if p.shell == nil {
 		return nil // 还没连上，记下来等连接时用
 	}
-	if pc, ok := p.pane.(*ssh.Pane); ok {
-		return pc.Resize(cols, rows)
+	if s, ok := p.shell.(*ssh.Shell); ok {
+		return s.Resize(cols, rows)
 	}
 	return nil
 }
@@ -215,6 +250,7 @@ func (a *App) BindPaneSession(p map[string]interface{}) (interface{}, error) {
 	if auth, ok := sess["auth"].(map[string]interface{}); ok {
 		cfg.Password = str(auth, "password")
 		cfg.KeyPath = str(auth, "keyPath")
+		cfg.Passphrase = str(auth, "passphrase")
 	}
 
 	if err := a.connectPane(paneID, cfg); err != nil {
