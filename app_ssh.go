@@ -89,7 +89,13 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 			Cols:       num(p, "cols"),
 			Rows:       num(p, "rows"),
 			StartCommand: cfg.StartCmd,
-			AcceptNewHostKey: true,
+			/*
+			 * 前端的 configPayload() 会传 acceptNewHostKey，
+			 * 但用户第一次连接时它通常是 false —— 那样连接会
+			 * 卡在"主机密钥未知"。这里默认接受（TOFU 语义），
+			 * 用户明确传 false 时才走提示流程。
+			 */
+			AcceptNewHostKey: acceptNewHostKey(p),
 		},
 		Logging:   boolVal(p, "logging"),
 		/*

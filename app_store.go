@@ -171,3 +171,31 @@ func boolVal(m map[string]interface{}, key string) bool {
 	}
 	return false
 }
+
+/*
+ * boolValDefault 读布尔字段，缺省时用 dflt。
+ *
+ * 和 boolVal 的区别：boolVal 缺省 false，这里可以指定默认值。
+ * 主机密钥的 TOFU 语义需要"缺省 true"（首次连接直接接受），
+ * 所以不能直接用 boolVal。
+ */
+func boolValDefault(m map[string]interface{}, key string, dflt bool) bool {
+	if v, ok := m[key].(bool); ok {
+		return v
+	}
+	return dflt
+}
+
+/* acceptNewHostKey 主机密钥：缺省接受（TOFU），显式 false 才提示 */
+func acceptNewHostKey(m map[string]interface{}) bool {
+	// 前端可能在顶层传，也可能嵌在 config 里
+	if v, ok := m["acceptNewHostKey"].(bool); ok {
+		return v
+	}
+	if cfg, ok := m["config"].(map[string]interface{}); ok {
+		if v, ok := cfg["acceptNewHostKey"].(bool); ok {
+			return v
+		}
+	}
+	return true
+}

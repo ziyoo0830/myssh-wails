@@ -187,6 +187,17 @@ export class WailsSocket {
               this._emit({ type: 'error', message: '窗格不存在，请重新连接' });
               return;
             }
+            /*
+             * 同样要回 type:'pane'，前端靠它确认 paneId 和标题。
+             * 对应 Electron 版 attach() 里的 paneInfo 消息。
+             */
+            this._emit({
+              type: 'pane',
+              paneId: this.paneId,
+              title: res.title,
+              status: res.status,
+              createdAt: Date.now(),
+            });
             if (res.status === 'connected') {
               this._emit({ type: 'shell-open' });
             }
@@ -243,6 +254,32 @@ export class WailsSocket {
     const paneId =
       cfg.paneId || cfg.id || `pane_${Math.random().toString(16).slice(2, 10)}`;
     this.paneId = paneId;
+
+    /*
+     * 必须先回一条 type:'pane'，前端才知道窗格 id。
+     *
+     * 对应 Electron 版 server/pane-manager.js 的 paneInfo()：
+     *   ws.send(JSON.stringify({type:'pane', paneId, title, host, port, ...}))
+     *
+     * 前端 handlePane() 会把 msg.paneId 存进 this.paneId，
+     * 之后的 input / resize 都靠它。不发这条，输入全都会丢。
+     */
+    this._emit({
+      type: 'pane',
+      paneId,
+      title: cfg.name || `${cfg.username}@${cfg.host}`,
+      host: cfg.host,
+      port: cfg.port,
+      username: cfg.username,
+      status: 'connecting',
+      createdAt: Date.now(),
+      config: {
+        host: cfg.host,
+        port: cfg.port,
+        username: cfg.username,
+        term: cfg.term || 'xterm-256color',
+      },
+    });
 
     /* 先发 status 让前端知道在连 */
     this._emit({

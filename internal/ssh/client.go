@@ -411,6 +411,25 @@ func Dial(ctx context.Context, cfg Config, opts DialOptions) (*Client, error) {
 		HostKeyCallback: c.checkHostKey,
 		Timeout:         cfg.Timeout,
 		ClientVersion:   ClientVersion,
+		/*
+		 * 主机密钥算法顺序，必须和 Electron 版（Node ssh2 库）一致。
+		 *
+		 * 服务器通常同时提供 rsa / ecdsa / ed25519 三种密钥。
+		 * 两个客户端如果协商到不同的密钥类型，算出的指纹就不一样，
+		 * known_hosts 里存的指纹对不上，会误报"主机密钥已变更"。
+		 *
+		 * ssh2 的默认顺序是 ed25519 优先，Go 的 x/crypto/ssh 默认
+		 * 用 ECDSA。这里显式指定，保证两个版本算出同一个指纹。
+		 */
+		HostKeyAlgorithms: []string{
+			xssh.KeyAlgoED25519,
+			xssh.KeyAlgoRSASHA256,
+			xssh.KeyAlgoRSASHA512,
+			xssh.KeyAlgoECDSA256,
+			xssh.KeyAlgoECDSA384,
+			xssh.KeyAlgoECDSA521,
+			xssh.KeyAlgoRSA,
+		},
 	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	dialer := &net.Dialer{Timeout: cfg.Timeout}
