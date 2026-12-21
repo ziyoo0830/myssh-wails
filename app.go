@@ -262,7 +262,7 @@ func (a *App) pushTerminalData(paneID string, data []byte) {
 	payload, _ := json.Marshal(map[string]string{
 		"b64": base64.StdEncoding.EncodeToString(data),
 	})
-	runtime.EventsEmit(a.ctx, "terminal:"+paneID, string(payload))
+	a.emitEvent("terminal:"+paneID, string(payload))
 }
 
 /* appendBuffer 把输出记进回放缓冲，超出上限就淘汰最旧的 */
@@ -295,7 +295,7 @@ func (a *App) pushTerminalClosed(paneID string, reason string) {
 	if a.ctx == nil {
 		return
 	}
-	runtime.EventsEmit(a.ctx, "terminal-closed:"+paneID, reason)
+	a.emitEvent("terminal-closed:"+paneID, reason)
 }
 
 /* pushAgentState agent 状态变化 */
@@ -303,7 +303,7 @@ func (a *App) pushAgentState(payload interface{}) {
 	if a.ctx == nil {
 		return
 	}
-	runtime.EventsEmit(a.ctx, "agent-state", payload)
+	a.emitEvent("agent-state", payload)
 }
 
 /* pushEvent 通用事件推送 */
@@ -311,8 +311,32 @@ func (a *App) pushEvent(name string, payload interface{}) {
 	if a.ctx == nil || a.closing {
 		return
 	}
+	a.emitEvent(name, payload)
+}
+
+/*
+ * emitEvent 安全地发事件。
+ *
+ * Wails 的 runtime.EventsEmit 要求传入 startup 回调给的 context，
+ * 否则它内部直接 log.Fatal 终止进程（recover 抓不到）。
+ *
+ * 所以非 Wails 环境（测试）必须显式设置 eventsDisabled，
+ * 提前跳过，不能让进程走到 EventsEmit。
+ */
+func (a *App) emitEvent(name string, payload interface{}) {
+	if a.ctx == nil || a.closing || eventsDisabled {
+		return
+	}
 	runtime.EventsEmit(a.ctx, name, payload)
 }
+
+/*
+ * eventsDisabled 由测试代码设为 true，跳过所有事件推送。
+ *
+ * 原因：Wails 的 EventsEmit 在非 Wails 生命周期里会直接终止进程，
+ * log.Fatal 无法被 recover，只能提前判断。
+ */
+var eventsDisabled bool
 
 /* ------------------------------------------------------------------ */
 /* 剪贴板                                                              */

@@ -54,9 +54,14 @@ const ROUTES = {
   /* ---------- agent 监控 ---------- */
   'GET /api/agents': () => app().ListAgents(),
   'GET /api/agents/live': (p) => app().ListLiveAgents(p.host),
+  /* 所有已保存主机的 agent 状态汇总（前端每 6 秒拉一次） */
+  'GET /api/agents/fleet': () => app().ListFleetAgents(),
   'POST /api/agents/scan': (p) => app().ScanAgents(p.host),
   'POST /api/agents/send': (p) => app().SendToAgent(p),
   'POST /api/agents/stop': (p) => app().StopAgent(p),
+
+  /* ---------- hermes 诊断 ---------- */
+  'GET /api/hermes': (p) => app().ProbeHermes(p.host),
 
   /* ---------- 主机密钥 ---------- */
   'GET /api/known-hosts': () => app().ListKnownHosts(),

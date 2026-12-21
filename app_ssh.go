@@ -92,7 +92,14 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 			AcceptNewHostKey: true,
 		},
 		Logging:   boolVal(p, "logging"),
-		Reconnect: true,
+		/*
+		 * 重连由前端控制（和 Electron 版一致）。
+		 *
+		 * 服务端自动重连会让 ClosePane 等待重连循环退出，
+		 * 在连接不通时会一直卡住。前端自己判断断线后重建窗格
+		 * 更可控，也方便用户看到"已断开"状态。
+		 */
+		Reconnect: false,
 		OnData: func(d ssh.PaneData) {
 			// 推给前端（Data 已经是原始字节，Base64 按需转换）
 			a.pushTerminalData(id, d.Data)

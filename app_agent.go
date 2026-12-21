@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"myssh-wails/internal/agent"
+	"myssh-wails/internal/ssh"
+	"myssh-wails/internal/store"
 )
 
 /*
@@ -37,8 +41,247 @@ func (a *App) ListAgents() (interface{}, error) {
 
 // ListLiveAgents 远程扫描某台主机上的 agent
 func (a *App) ListLiveAgents(host string) (interface{}, error) {
-	// TODO: 接入 internal/agent 的扫描逻辑
-	return map[string]interface{}{"agents": []interface{}{}}, nil
+	result, err := a.scanHost(host)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{
+		"agents": result.Agents,
+		"method": result.Method,
+		"host":   host,
+	}, nil
+}
+
+/*
+ * ListFleetAgents 汇总所有已保存主机的 agent 状态。
+ *
+ * 前端每 6 秒拉一次。为了不卡界面，并发扫描所有主机，
+ * 单个主机失败不影响其它主机。
+ */
+func (a *App) ListFleetAgents() (interface{}, error) {
+	data := store.LoadSessions()
+
+	type hostResult struct {
+		Host   string
+		Label  string
+		OK     bool
+		Error  string
+		Agents []agent.RemoteAgent
+		Method string
+	}
+
+	// 去重：同一主机可能有多个会话配置
+	seen := make(map[string]bool)
+	var hosts []store.Session
+	for _, s := range data.Sessions {
+		if s.Host == "" || seen[s.Host] {
+			continue
+		}
+		seen[s.Host] = true
+		hosts = append(hosts, s)
+	}
+
+	results := make([]hostResult, len(hosts))
+	done := make(chan int, len(hosts))
+
+	for i, s := range hosts {
+		go func(idx int, sess store.Session) {
+			r := hostResult{Host: sess.Host, Label: sess.Name}
+			res, err := a.scanSession(sess)
+			if err != nil {
+				r.OK = false
+				r.Error = err.Error()
+			} else {
+				r.OK = true
+				r.Agents = res.Agents
+				r.Method = res.Method
+			}
+			results[idx] = r
+			done <- idx
+		}(i, s)
+	}
+
+	// 等所有扫描完成（最多 30 秒）
+	timeout := time.After(30 * time.Second)
+	for i := 0; i < len(hosts); i++ {
+		select {
+		case <-done:
+		case <-timeout:
+			// 超时了，返回已完成的部分
+			i = len(hosts)
+		}
+	}
+
+	// 组装输出
+	out := make([]map[string]interface{}, 0, len(results))
+	for _, r := range results {
+		if r.Host == "" {
+			continue // 没扫到（超时）
+		}
+		out = append(out, map[string]interface{}{
+			"host":   r.Host,
+			"label":  r.Label,
+			"ok":     r.OK,
+			"error":  r.Error,
+			"agents": r.Agents,
+			"method": r.Method,
+		})
+	}
+
+	return map[string]interface{}{
+		"hosts":     out,
+		"hostCount": len(out),
+	}, nil
+}
+
+/* scanHost 扫描单台主机（用第一个匹配的会话配置） */
+func (a *App) scanHost(host string) (agent.ScanResult, error) {
+	data := store.LoadSessions()
+	for _, s := range data.Sessions {
+		if s.Host == host {
+			return a.scanSession(s)
+		}
+	}
+	return agent.ScanResult{}, fmt.Errorf("找不到主机 %s 的会话配置", host)
+}
+
+/* scanSession 用某个会话的配置建立临时连接并扫描 */
+func (a *App) scanSession(sess store.Session) (agent.ScanResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// 建立临时连接（不复用窗格的，因为可能没开窗格）
+	client, err := ssh.Dial(ctx, ssh.Config{
+		Host:     sess.Host,
+		Port:     sess.Port.Int(),
+		Username: sess.Username,
+		Auth: ssh.AuthConfig{
+			Method:     sess.Auth.Method,
+			Password:   sess.Auth.Password,
+			KeyPath:    sess.Auth.KeyPath,
+			PrivateKey: sess.Auth.PrivateKey,
+			Passphrase: sess.Auth.Passphrase,
+		},
+		AcceptNewHostKey: sess.AcceptNewHostKey,
+		Timeout:          10 * time.Second,
+	}, ssh.DialOptions{
+		KnownHosts: ssh.NewFileKnownHosts(ssh.DefaultKnownHostsPath()),
+	})
+	if err != nil {
+		return agent.ScanResult{}, fmt.Errorf("%s: %w", sess.Host, err)
+	}
+	defer client.Close()
+
+	// 用 RunnerFunc 包装 SSH 执行
+	runner := agent.RunnerFunc(func(ctx context.Context, script string, timeout time.Duration) (string, error) {
+		shell, err := client.OpenShell()
+		if err != nil {
+			return "", err
+		}
+		defer shell.Close()
+
+		var out []byte
+		done := make(chan struct{})
+		go func() {
+			buf := make([]byte, 8192)
+			for {
+				n, err := shell.Read(buf)
+				if n > 0 {
+					out = append(out, buf[:n]...)
+				}
+				if err != nil {
+					close(done)
+					return
+				}
+			}
+		}()
+
+		shell.Write([]byte(script + "\r"))
+		select {
+		case <-done:
+		case <-time.After(timeout):
+		}
+		return string(out), nil
+	})
+
+	return agent.Scan(ctx, runner)
+}
+
+/*
+ * ProbeHermes 诊断某台主机上的 hermes 环境。
+ *
+ * 返回版本、profile 列表、运行中的任务等信息。
+ */
+func (a *App) ProbeHermes(host string) (interface{}, error) {
+	data := store.LoadSessions()
+	var sess *store.Session
+	for i := range data.Sessions {
+		if data.Sessions[i].Host == host {
+			sess = &data.Sessions[i]
+			break
+		}
+	}
+	if sess == nil {
+		return nil, fmt.Errorf("找不到主机 %s", host)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	client, err := ssh.Dial(ctx, ssh.Config{
+		Host:     sess.Host,
+		Port:     sess.Port.Int(),
+		Username: sess.Username,
+		Auth: ssh.AuthConfig{
+			Password: sess.Auth.Password,
+			KeyPath:  sess.Auth.KeyPath,
+		},
+		AcceptNewHostKey: sess.AcceptNewHostKey,
+		Timeout:          10 * time.Second,
+	}, ssh.DialOptions{
+		KnownHosts: ssh.NewFileKnownHosts(ssh.DefaultKnownHostsPath()),
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+
+	// 执行诊断命令
+	script := `echo "@@VERSION"; ~/.local/bin/hermes --version 2>&1 | head -1; echo "@@PROFILES"; ls -1 ~/.hermes/profiles 2>/dev/null; echo "@@END"`
+
+	shell, err := client.OpenShell()
+	if err != nil {
+		return nil, err
+	}
+	defer shell.Close()
+
+	var out []byte
+	done := make(chan struct{})
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := shell.Read(buf)
+			if n > 0 {
+				out = append(out, buf[:n]...)
+			}
+			if err != nil {
+				close(done)
+				return
+			}
+		}
+	}()
+
+	shell.Write([]byte(script + "\r"))
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
+
+	return map[string]interface{}{
+		"host":   host,
+		"output": string(out),
+		"raw":    true,
+	}, nil
 }
 
 // ScanAgents 强制重新扫描
@@ -162,7 +405,7 @@ func (a *App) emitAgentState(paneID, state, message string) {
 	if a.ctx == nil {
 		return
 	}
-	runtime.EventsEmit(a.ctx, "agent-state", map[string]interface{}{
+	a.emitEvent("agent-state", map[string]interface{}{
 		"paneId":  paneID,
 		"state":   state,
 		"message": message,
