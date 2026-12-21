@@ -87,7 +87,43 @@ type Folder struct {
 	ID       string  `json:"id"`
 	Name     string  `json:"name"`
 	ParentID *string `json:"parentId"`
-	Expanded bool    `json:"expanded"`
+	// Expanded 是界面上的展开状态。
+	// 读文件时规则和 Node 版一致：只有显式写成 false 才是收起，
+	// 字段缺失 / 为 null / 类型不对一律按展开处理（见 UnmarshalJSON）。
+	Expanded bool `json:"expanded"`
+}
+
+// UnmarshalJSON 宽容地读取文件夹，并实现 Node 版 `f.expanded !== false` 的语义。
+func (f *Folder) UnmarshalJSON(b []byte) error {
+	var r struct {
+		ID       *flexString     `json:"id"`
+		Name     *flexString     `json:"name"`
+		ParentID *flexString     `json:"parentId"`
+		Expanded json.RawMessage `json:"expanded"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return err
+	}
+	f.ID, f.Name, f.ParentID, f.Expanded = "", "", nil, true
+	if r.ID != nil {
+		f.ID = strings.TrimSpace(string(*r.ID))
+	}
+	if r.Name != nil {
+		f.Name = string(*r.Name)
+	}
+	if r.ParentID != nil && *r.ParentID != "" {
+		f.ParentID = strPtr(string(*r.ParentID))
+	}
+	// 只有明确的 false（或等价的假值）才算收起
+	if expanded := bytes.TrimSpace(r.Expanded); len(expanded) > 0 && !truthy(expanded) {
+		f.Expanded = false
+	}
+	return nil
+}
+
+// NewFolder 新建一个默认展开的文件夹，parentID 传 nil 表示根目录。
+func NewFolder(name string, parentID *string) Folder {
+	return Folder{Name: name, ParentID: parentID, Expanded: true}
 }
 
 // Session 是一条 SSH 会话配置。
@@ -507,27 +543,12 @@ func parseSession(raw json.RawMessage) (Session, bool) {
 // parseFolder 解析单个文件夹；没有 id 的条目丢弃。
 // expanded 的规则和 Node 版一致：只有显式写成 false 才是收起，其它都是展开。
 func parseFolder(raw json.RawMessage) (Folder, bool) {
-	var r struct {
-		ID       *flexString     `json:"id"`
-		Name     *flexString     `json:"name"`
-		ParentID *flexString     `json:"parentId"`
-		Expanded json.RawMessage `json:"expanded"`
-	}
-	if err := json.Unmarshal(raw, &r); err != nil {
+	var f Folder
+	if err := json.Unmarshal(raw, &f); err != nil {
 		return Folder{}, false
 	}
-	if r.ID == nil || strings.TrimSpace(string(*r.ID)) == "" {
+	if strings.TrimSpace(f.ID) == "" {
 		return Folder{}, false
-	}
-	f := Folder{ID: strings.TrimSpace(string(*r.ID)), Expanded: true}
-	if r.Name != nil {
-		f.Name = string(*r.Name)
-	}
-	if r.ParentID != nil && *r.ParentID != "" {
-		f.ParentID = strPtr(string(*r.ParentID))
-	}
-	if expanded := bytes.TrimSpace(r.Expanded); bytes.Equal(expanded, []byte("false")) {
-		f.Expanded = false
 	}
 	return f, true
 }
@@ -827,6 +848,11 @@ func (d *Data) FindFolder(id string) *Folder {
 
 // UpsertFolder 新增或更新文件夹。ID 为空时自动生成；父文件夹不存在时挂到根上。
 func (d *Data) UpsertFolder(f Folder) Folder {
+	// 新文件夹默认展开（和 Node 版 createFolder 的 expanded: true 一致）；
+	// 更新已有文件夹时保留调用方给的值。
+	if strings.TrimSpace(f.ID) == "" {
+		f.Expanded = true
+	}
 	f = normalizeFolder(f)
 	if f.ID == "" {
 		f.ID = NewFolderID()

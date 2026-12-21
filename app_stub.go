@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+
+	"myssh-wails/internal/store"
 )
 
 /*
@@ -70,17 +73,20 @@ func (a *App) readClipboardInternal() (string, error) {
 /* ---------------- 设置 ---------------- */
 
 func (a *App) getSettingsInternal() (interface{}, error) {
-	// TODO: 接入 internal/store 的 settings.go
-	return map[string]interface{}{
-		"theme":      "system",
-		"fontSize":   14,
-		"fontFamily": "JetBrains Mono",
-	}, nil
+	return store.LoadSettings(), nil
 }
 
 func (a *App) setSettingsInternal(p map[string]interface{}) error {
-	// TODO: 接入 internal/store 的 settings.go
-	return nil
+	/*
+	 * 前端传的是"只包含改动字段"的对象，
+	 * store.ApplySettingsPatch 会把它合并到现有设置上。
+	 */
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = store.ApplySettingsPatch(raw)
+	return err
 }
 
 /* ---------------- 主机密钥 ---------------- */
