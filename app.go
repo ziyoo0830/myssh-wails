@@ -9,6 +9,9 @@ import (
 	"sync"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"myssh-wails/internal/agent"
+	"myssh-wails/internal/sftp"
 )
 
 /*
@@ -41,8 +44,15 @@ type paneState struct {
 	Cols     int
 	Rows     int
 
-	// SSH 会话（由 ssh 模块管理）
-	conn   interface{}
+	/*
+	 * SSH 连接和 PTY 会话。
+	 *
+	 * 用 interface{} 是因为 internal/ssh 还在迁移中 ——
+	 * 模块就绪后改成具体类型 *ssh.Client / *ssh.Pane。
+	 */
+	client interface{}
+	pane   interface{}
+	sftp   *sftp.Client
 	writer func([]byte) error
 
 	// 回放缓冲：存原始字节，发送时才转 base64
@@ -50,9 +60,10 @@ type paneState struct {
 	bufferBytes int
 
 	// agent 状态（来自 OSC 7501 上报）
-	profile string // 识别出的 profile 名（agent2 / agent3 …）
-	state   string // idle / working / done / blocked / errored
-	message string // 状态附带的提示文字
+	monitor *agent.Monitor // OSC 7501 解析器 + 状态机
+	profile string         // 识别出的 profile 名（agent2 / agent3 …）
+	state   string         // idle / working / done / blocked / errored
+	message string         // 状态附带的提示文字
 }
 
 const (
@@ -291,6 +302,14 @@ func (a *App) pushAgentState(payload interface{}) {
 		return
 	}
 	runtime.EventsEmit(a.ctx, "agent-state", payload)
+}
+
+/* pushEvent 通用事件推送 */
+func (a *App) pushEvent(name string, payload interface{}) {
+	if a.ctx == nil || a.closing {
+		return
+	}
+	runtime.EventsEmit(a.ctx, name, payload)
 }
 
 /* ------------------------------------------------------------------ */

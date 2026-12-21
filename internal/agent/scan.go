@@ -291,7 +291,7 @@ func Scan(ctx context.Context, runner Runner) (ScanResult, error) {
 type procRow struct {
 	PID     int
 	CPU     float64
-	Etiles  int64 // 进程已运行秒数
+	Etimes  int64 // 进程已运行秒数
 	Profile string
 	Args    string
 }
@@ -332,7 +332,7 @@ func parsePS(out string) []procRow {
 			continue
 		}
 		rows = append(rows, procRow{
-			PID: pid, CPU: cpu, Etiles: int64(etimes), Profile: profile, Args: args,
+			PID: pid, CPU: cpu, Etimes: int64(etimes), Profile: profile, Args: args,
 		})
 	}
 	return rows
