@@ -12,6 +12,7 @@ import (
 
 	"myssh-wails/internal/agent"
 	"myssh-wails/internal/sftp"
+	"myssh-wails/internal/ssh"
 )
 
 /*
@@ -30,6 +31,9 @@ type App struct {
 
 	// 各子模块（由对应的 .go 文件初始化）
 	panes   map[string]*paneState
+
+	// 窗格管理器：负责连接、重连、回放缓冲、日志
+	manager *ssh.Manager
 
 	// 关闭时清理用
 	closing bool
@@ -86,18 +90,20 @@ func (a *App) startup(ctx context.Context) {
 	if err := a.initStore(); err != nil {
 		log.Printf("[MySSH] 初始化存储失败: %v", err)
 	}
+	// 窗格管理器（连接、重连、缓冲、日志）
+	a.initPaneManager()
 }
 
 func (a *App) shutdown(ctx context.Context) {
 	a.mu.Lock()
 	a.closing = true
-	panes := a.panes
+	manager := a.manager
 	a.panes = make(map[string]*paneState)
 	a.mu.Unlock()
 
-	// 断开所有连接
-	for id := range panes {
-		a.closePaneInternal(id)
+	// Manager 统一关闭所有窗格
+	if manager != nil {
+		manager.CloseAll()
 	}
 	log.Println("[MySSH] 已退出")
 }
@@ -216,13 +222,8 @@ func (a *App) WritePane(p map[string]interface{}) error {
 	id, _ := p["id"].(string)
 	data, _ := p["data"].(string)
 
-	a.mu.RLock()
-	pane := a.panes[id]
-	a.mu.RUnlock()
-	if pane == nil || pane.writer == nil {
-		return fmt.Errorf("窗格 %s 不存在或未连接", id)
-	}
-	return pane.writer([]byte(data))
+	// 交给 Manager，它会处理连接状态和重连
+	return a.writePaneInternal(id, []byte(data))
 }
 
 // ResizePane 调整终端大小

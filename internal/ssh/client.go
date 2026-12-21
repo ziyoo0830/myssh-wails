@@ -423,8 +423,8 @@ func Dial(ctx context.Context, cfg Config, opts DialOptions) (*Client, error) {
 	_ = rawConn.SetDeadline(time.Now().Add(cfg.Timeout))
 	sshConn, chans, reqs, err := xssh.NewClientConn(rawConn, addr, clientCfg)
 	if err != nil {
-		_ = rawConn.Close()
 		_ = plan.Close()
+		_ = rawConn.Close()
 		if msg := c.hostKeyMessage(); msg != "" {
 			return nil, &ConnectError{Message: msg, Err: err}
 		}
@@ -741,18 +741,21 @@ func MapError(err error) string {
 		return hke.Error()
 	}
 
-	if errors.Is(err, syscall.ECONNREFUSED) {
+	// Windows 上 syscall.ECONNREFUSED 是 WSA 编码（0x20002746），
+	// 而 net.Dial 返回的错误链里带的是原始 Winsock errno（10061），
+	// 两者 errors.Is 对不上。所以这里同时按"常量"和"裸 errno"两种形式匹配。
+	if isErrno(err, syscall.ECONNREFUSED, 10061) {
 		return "连接被拒绝：目标主机端口未开放或 SSH 服务未启动"
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
 		return "无法解析主机名，请检查地址或 DNS"
 	}
-	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ETIMEDOUT) ||
+	if isErrno(err, syscall.ECONNRESET, 10054) || isErrno(err, syscall.ETIMEDOUT, 10060) ||
 		errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 		return "连接超时或网络中断"
 	}
-	if errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH) {
+	if isErrno(err, syscall.EHOSTUNREACH, 10065) || isErrno(err, syscall.ENETUNREACH, 10051) {
 		return "目标主机不可达"
 	}
 
@@ -779,7 +782,48 @@ func MapError(err error) string {
 	if message == "" {
 		return "SSH 连接失败"
 	}
+	// 没命中已知分类时，把 Go 的错误前缀剥掉，只留下能看懂的部分：
+	// 否则 Windows 用户会看到 "dial tcp 1.2.3.4:22: connectex: ..." 这种噪音。
+	return cleanTransportMessage(message)
+}
+
+// cleanTransportMessage 去掉 net 包加的 "dial tcp addr: " 前缀和
+// Windows 的 "connectex: " 包装，保留真正的原因。
+func cleanTransportMessage(message string) string {
+	if idx := strings.Index(message, "connectex: "); idx >= 0 {
+		return message[idx+len("connectex: "):]
+	}
+	// 形如 "dial tcp 127.0.0.1:22: 原因" / "read tcp ...: 原因"
+	if strings.HasPrefix(message, "dial tcp ") || strings.HasPrefix(message, "read tcp ") ||
+		strings.HasPrefix(message, "write tcp ") {
+		if idx := strings.Index(message, ": "); idx >= 0 {
+			rest := message[idx+2:]
+			// 再剥一层地址里的端口冒号：只有剩余部分还带地址时才继续切。
+			if strings.Contains(rest, ": ") && strings.Contains(rest, "tcp ") {
+				rest = rest[strings.Index(rest, ": ")+2:]
+			}
+			if strings.TrimSpace(rest) != "" {
+				return strings.TrimSpace(rest)
+			}
+		}
+	}
 	return message
+}
+
+// isErrno 判断错误链里是否包含某个系统错误码。
+//
+// 第二个参数是 Windows 的 Winsock 原始错误码：Go 的 syscall 常量在 Windows 上
+// 被映射成了 WSA 应用错误（例如 ECONNREFUSED = 0x20002746），
+// 但 net 包返回的 errno 是 10061 这类原始值，必须两种都比一次。
+func isErrno(err error, target error, winsock syscall.Errno) bool {
+	if errors.Is(err, target) {
+		return true
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) && errno == winsock {
+		return true
+	}
+	return false
 }
 
 // clampInt 按 JS 版 clamp() 的语义把数字收敛到 [lo, hi]，
