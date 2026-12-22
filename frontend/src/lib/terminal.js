@@ -178,6 +178,19 @@ export class TerminalSession {
     this.dynamicTitle = '';
 
     this.build();
+
+    /*
+     * 临时诊断：把容器尺寸写到 title，从辅助功能树里读。
+     * 确认布局问题后删掉。
+     */
+    if (typeof document !== 'undefined' && this.hostEl) {
+      const r = this.hostEl.getBoundingClientRect();
+      const p = this.hostEl.parentElement;
+      const pr = p ? p.getBoundingClientRect() : null;
+      document.title = `MySSH [h ${Math.round(r.width)}x${Math.round(r.height)} p ${
+        pr ? `${Math.round(pr.width)}x${Math.round(pr.height)}` : 'none'
+      } cls ${this.hostEl.className} pcls ${p ? p.className : '-'}]`;
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -405,9 +418,6 @@ export class TerminalSession {
     }
   }
 
-  /**
-   * 记录用户正在输入的命令行，回车时判断是不是启动了 agent。
-   *
   installZmodem() {
     const Z = typeof window !== 'undefined' ? window.Zmodem : null;
     this.Zmodem = Z;
@@ -893,7 +903,6 @@ export class TerminalSession {
     } else {
       this.write(this.decoder.decode(bytes, { stream: true }));
     }
-    this.scheduleDetect();
   }
 
   async handleHostKey(msg) {
@@ -1394,6 +1403,17 @@ export class TerminalSession {
   fit() {
     if (this.disposed || !this.term || !this.hostEl) return;
     try {
+      /*
+       * 临时诊断：把量到的尺寸写到 document.title，方便从辅助功能树里读。
+       * 确认问题后要删掉。
+       */
+      const w = this.hostEl.offsetWidth;
+      const h = this.hostEl.offsetHeight;
+      const pw = this.hostEl.parentElement ? this.hostEl.parentElement.offsetWidth : -1;
+      const ph = this.hostEl.parentElement ? this.hostEl.parentElement.offsetHeight : -1;
+      if (typeof document !== 'undefined') {
+        document.title = `MySSH [host ${w}x${h} parent ${pw}x${ph}]`;
+      }
       if (this.hostEl.offsetWidth > 0 && this.hostEl.offsetHeight > 0) {
         this.fitAddon.fit();
       }

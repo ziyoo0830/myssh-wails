@@ -10,6 +10,7 @@ import '@xterm/xterm/css/xterm.css';
  */
 import { installWailsBridge } from './lib/wails-bridge.js';
 import { installSocketShim } from './lib/wails-socket.js';
+import { installErrorReporting } from './lib/error-report.js';
 
 installWailsBridge();
 /*
@@ -17,6 +18,11 @@ installWailsBridge();
  * 这个 shim 让 terminal.js 的 WebSocket 调用照常工作。
  */
 installSocketShim();
+/*
+ * 错误上报：界面报错时写到 %APPDATA%\MySSH\data\logs\frontend.log。
+ * windowsgui 模式没控制台，这是唯一能看到运行时异常的途径。
+ */
+installErrorReporting();
 
 /*
  * 只加载基础样式。

@@ -1,0 +1,65 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"myssh-wails/internal/store"
+)
+
+/*
+ * 前端日志上报。
+ *
+ * 为什么需要：界面里报错时（比如"终端初始化失败"），windowsgui 模式
+ * 没有控制台，DevTools 又不好开，错误信息就丢了。前端捕获到的异常
+ * 通过这个方法写到文件里，排查时直接看日志就行。
+ *
+ * 日志位置：%APPDATA%\MySSH\data\logs\frontend.log
+ */
+
+// LogFrontend 接收前端上报的日志/异常，追加写入日志文件。
+func (a *App) LogFrontend(p map[string]interface{}) error {
+	level, _ := p["level"].(string)
+	message, _ := p["message"].(string)
+	stack, _ := p["stack"].(string)
+	if message == "" {
+		return nil
+	}
+	if level == "" {
+		level = "info"
+	}
+
+	path := frontendLogPath()
+	if path == "" {
+		return fmt.Errorf("无法确定日志路径")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	ts := time.Now().Format("2006-01-02 15:04:05.000")
+	fmt.Fprintf(f, "[%s] %s: %s\n", ts, level, message)
+	if stack != "" {
+		fmt.Fprintf(f, "    %s\n", stack)
+	}
+	return nil
+}
+
+func frontendLogPath() string {
+	// 优先放到 store 的数据目录，和会话文件同一层
+	if dir := store.DataDir(); dir != "" {
+		return filepath.Join(dir, "logs", "frontend.log")
+	}
+	if exe, err := os.Executable(); err == nil {
+		return filepath.Join(filepath.Dir(exe), "frontend.log")
+	}
+	return ""
+}

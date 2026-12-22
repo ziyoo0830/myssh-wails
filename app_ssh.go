@@ -146,6 +146,13 @@ func (a *App) createPaneInternal(p map[string]interface{}) (interface{}, error) 
 		Host:     cfg.Host,
 		Port:     cfg.Port,
 		Username: cfg.Username,
+		/*
+		 * 记下初始尺寸。列窗格时前端会显示 cols×rows，
+		 * 不写这里就会一直是 0×0（之前就有这个问题）。
+		 * 连接后 resize 会再更新一次。
+		 */
+		Cols: num(p, "cols"),
+		Rows: num(p, "rows"),
 	}
 	a.panes[id] = st
 
@@ -308,4 +315,36 @@ func (a *App) AttachPane(p map[string]interface{}) (interface{}, error) {
 		"title":       info.Title,
 	}, nil
 }
+
+/*
+ * SetPaneLogging 开始/停止某个窗格的会话日志。
+ *
+ * 前端 wails-socket.js 处理 {type:'log'} 消息时会调这个方法。
+ * 之前后端没有这个导出，前端一调就抛 "app.SetPaneLogging is not a function"，
+ * 整个消息处理中断 —— 表现就是连接/操作时报初始化失败。
+ */
+func (a *App) SetPaneLogging(p map[string]interface{}) (interface{}, error) {
+	paneID, _ := p["id"].(string)
+	if paneID == "" {
+		return nil, fmt.Errorf("缺少窗格 id")
+	}
+	enabled, _ := p["enabled"].(bool)
+
+	if a.manager == nil {
+		return map[string]interface{}{"enabled": false}, nil
+	}
+	pane := a.manager.Get(paneID)
+	if pane == nil {
+		return nil, fmt.Errorf("窗格 %s 不存在", paneID)
+	}
+	if err := pane.SetLogging(enabled); err != nil {
+		return nil, err
+	}
+	info := pane.Info()
+	return map[string]interface{}{
+		"enabled": enabled,
+		"path":    info.LogPath,
+	}, nil
+}
+
 var _ = context.Background

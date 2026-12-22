@@ -159,26 +159,17 @@ function SplitNode({ tab, node, tabActive }) {
 /*
  * 窗格树渲染入口。
  *
- * 之前这里直接 `return <Leaf>` 或 `return <SplitNode>`，
- * 单窗格分裂时根组件类型从 Leaf 变成 SplitNode，React 会把整棵
- * 子树卸载重建 —— 终端被 dispose 再 connect，表现为"复制窗格时
- * 已连的窗格重连了"。
+ * 不要再包一层 div：`.pane` 和 `.split` 都是绝对定位铺满父容器的，
+ * 中间插入一个没有 CSS 尺寸的包裹层会让它们失去定位参照 ——
+ * 实测终端只剩 640x432、窗格操作栏跑到负坐标。
  *
- * 现在统一包一层固定结构，叶子始终是 <Leaf>、并且用 paneId 做 key，
- * React 才能跨层级变化复用到原来的终端实例。
+ * 这里靠 key 让 React 尽量复用已有实例：
+ * 叶子用 paneId（窗格生命周期内不变），分割节点用 split id。
  */
 export default function SplitView({ tab, node, tabActive }) {
   if (!node) return null;
   if (node.type === 'leaf') {
-    return (
-      <div className="split-root">
-        <Leaf key={`leaf:${node.paneId}`} tab={tab} node={node} tabActive={tabActive} />
-      </div>
-    );
+    return <Leaf key={`leaf:${node.paneId}`} tab={tab} node={node} tabActive={tabActive} />;
   }
-  return (
-    <div className="split-root">
-      <SplitNode key={`split:${node.id}`} tab={tab} node={node} tabActive={tabActive} />
-    </div>
-  );
+  return <SplitNode key={`split:${node.id}`} tab={tab} node={node} tabActive={tabActive} />;
 }

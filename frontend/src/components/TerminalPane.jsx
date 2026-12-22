@@ -80,6 +80,22 @@ export default function TerminalPane({ tab, pane, active }) {
         if (target && target !== tab.activePaneId) activatePane(tab.id, target);
       };
     } catch (err) {
+      /*
+       * 初始化失败必须留下记录：windowsgui 模式没控制台，
+       * 只弹 toast 的话关掉就找不到了。
+       */
+      try {
+        const app = window.go && window.go.main && window.go.main.App;
+        if (app && typeof app.LogFrontend === 'function') {
+          app.LogFrontend({
+            level: 'error',
+            message: '终端初始化失败: ' + (err && err.message ? err.message : String(err)),
+            stack: err && err.stack ? err.stack : '',
+          }).catch(() => {});
+        }
+      } catch {
+        /* 上报失败不影响提示 */
+      }
       toast('终端初始化失败：' + (err && err.message ? err.message : err));
       return undefined;
     }
@@ -89,6 +105,16 @@ export default function TerminalPane({ tab, pane, active }) {
     session.connect();
 
     const raf = requestAnimationFrame(() => {
+      // 诊断：确认 rAF 真的跑了，以及 fit 前的状态
+      try {
+        const app = window.go && window.go.main && window.go.main.App;
+        if (app && typeof app.LogFrontend === 'function') {
+          app.LogFrontend({
+            level: 'info',
+            message: `rAF 触发 fit，host=${host.offsetWidth}x${host.offsetHeight}`,
+          }).catch(() => {});
+        }
+      } catch {}
       session.fit();
       if (activeRef.current) session.focus();
     });

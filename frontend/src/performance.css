@@ -40,14 +40,13 @@ html[data-performance='fast'] .term-host {
 }
 
 /*
- * 终端本身：让它独立成层，滚动和输出不触发整页重绘。
- * contain: layout paint 把重排/重绘限制在终端内部。
+ * 注意：这里**不要**给 .term-host 加 contain。
+ *
+ * 实测 contain: strict / paint 都会把终端容器的尺寸传递切断，
+ * FitAddon 量到的是初始 80x24，终端只占窗口左上角 640x432 一小块，
+ * 窗格操作栏还被推到负坐标。终端要跟手，靠"去掉动画"就够了，
+ * 不需要在布局层面做隔离。
  */
-html[data-performance='fast'] .term-host,
-html[data-performance='fast'] .xterm {
-  contain: strict;
-  will-change: contents;
-}
 
 /*
  * 终端画布禁用抗锯齿平滑，SecureCRT 是硬边像素字。
