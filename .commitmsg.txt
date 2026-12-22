@@ -1,0 +1,32 @@
+feat: 恢复 Ctrl+V 粘贴文件上传
+
+之前移除 SFTP 时把文件上传功能一起删掉了（smartPaste 被简化成只粘贴文字），
+但用户需要这个功能。
+
+新增后端（app_upload.go）：
+- PickFiles        弹系统文件选择框，支持多选
+- UploadToPane     把本地文件传到远端 /tmp
+
+上传实现：
+不走 SFTP（模块已移除），改用 PTY 标准输入 + heredoc：
+  base64 -d > '/tmp/xxx' <<'MYSSH_UPLOAD_EOF'
+  <分块 base64，每行 76 字符>
+  MYSSH_UPLOAD_EOF
+好处是只要 SSH 能连就一定可用，不依赖服务器装没装 sftp-server。
+分块 4 MB，heredoc 逐行喂给 base64 -d，内存占用恒定。
+
+前端（terminal.js）：
+- smartPaste 先试 navigator.clipboard.read() 读剪贴板文件
+- 有文件 → 弹系统框 → UploadToPane
+- 没有 → 普通文字粘贴
+- 上传成功后把远端路径以 # 注释形式贴到命令行
+
+bridge 新增路由：
+- POST /api/files/pick
+- POST /api/files/upload
+
+实测（真实服务器 192.168.18.128）：
+  上传 31 字节文件 → 远端 cat 内容完全一致
+
+注意：WebView2 的剪贴板 API 读不到本地文件路径，
+所以有文件时仍需弹一次系统文件框让用户确认。

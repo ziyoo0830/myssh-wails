@@ -63,3 +63,18 @@ func frontendLogPath() string {
 	}
 	return ""
 }
+
+/*
+ * GetDebugFlags 把调试开关暴露给前端。
+ *
+ * 有些自检需要在 Wails 里跑（没有控制台、也没有 DevTools），
+ * 用环境变量传最省事：设置 MYSSH_SELFTEST=split 启动，
+ * 前端读到后自动执行分屏自检并把结果写进日志。
+ */
+func (a *App) GetDebugFlags() map[string]string {
+	out := map[string]string{}
+	if v := os.Getenv("MYSSH_SELFTEST"); v != "" {
+		out["selftest"] = v
+	}
+	return out
+}

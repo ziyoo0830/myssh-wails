@@ -48,9 +48,13 @@ const ROUTES = {
   'DELETE /api/known-hosts': (p) => app().DeleteKnownHost(p.host),
 
   /* ---------- 剪贴板 ---------- */
-  'POST /api/clipboard/write': (p) => app().WriteClipboard(p.text),
-  'GET /api/clipboard/read': () => app().ReadClipboard(),
-};
+    'POST /api/clipboard/write': (p) => app().WriteClipboard(p.text),
+    'GET /api/clipboard/read': () => app().ReadClipboard(),
+
+    /* ---------- 文件上传（Ctrl+V 粘贴文件） ---------- */
+    'POST /api/files/pick': (p) => app().PickFiles(p),
+    'POST /api/files/upload': (p) => app().UploadToPane(p),
+  };
 
 /** 把 URL + 查询参数 + 请求体解析成 payload */
 function buildPayload(url, init) {

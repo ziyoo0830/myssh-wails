@@ -64,6 +64,68 @@ export default function TerminalPane({ tab, pane, active }) {
     const host = hostRef.current;
     if (!host) return undefined;
 
+    /*
+     * 关键：分裂窗格时 React 树的层级会变。
+     *
+     * 比如左右两窗格时 root = split_A[leaf1, leaf2]；
+     * 在 leaf2 下面再建一个窗格，split_A 的子节点变成
+     * [leaf1, split_B[leaf2, leaf3]] —— leaf2 的层级从"直接子节点"
+     * 降了一级，React 会把它当成新组件卸载再挂载，于是终端
+     * dispose() 又 connect()，用户看到的就是整屏刷一遍。
+     *
+     * 对策：组件重新挂载时先看 store 里有没有这个 paneId 的会话。
+     * 有的话只把 xterm 的 DOM 搬到新容器，连接和回滚内容全部保留。
+     */
+    const existing = getTerminal(pane.id);
+    if (existing && !existing.disposed && existing.term && existing.term.element) {
+      try {
+        host.replaceChildren(existing.term.element);
+        sessionRef.current = existing;
+        existing.hostEl = host;
+        existing.container = host;
+        /*
+         * ResizeObserver 原来观察的是旧容器，换容器后必须重新绑定，
+         * 否则拖动分隔条时终端不会跟着重算行列。
+         */
+        if (existing.ro) {
+          try {
+            existing.ro.disconnect();
+            existing.ro.observe(host);
+          } catch {
+            /* ignore */
+          }
+        }
+        // 容器尺寸变了，重新算行列
+        requestAnimationFrame(() => {
+          try {
+            existing.fit();
+          } catch {
+            /* ignore */
+          }
+          if (activeRef.current) existing.focus();
+        });
+        /*
+         * cleanup 什么都不做：会话还活着，归属权在 store 里。
+         * 真正销毁发生在窗格关闭时（closePane -> dispose）。
+         */
+        return undefined;
+      } catch (err) {
+        // 搬 DOM 失败就退回重建，至少能用
+        try {
+          const app = window.go && window.go.main && window.go.main.App;
+          if (app && typeof app.LogFrontend === 'function') {
+            app.LogFrontend({
+              level: 'warn',
+              message: '复用终端失败，退回重建: ' + (err && err.message ? err.message : String(err)),
+              stack: err && err.stack ? err.stack : '',
+            }).catch(() => {});
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
     let session;
     try {
       session = new TerminalSession(pane, host, {

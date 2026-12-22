@@ -1669,17 +1669,126 @@ export class TerminalSession {
     }
   }
 
-  /*
-   * Ctrl+V 粘贴。
-   *
-   * 原来这里会根据剪贴板内容分流（文件上传到远端 /tmp、超长文本落成
-   * 远端 .txt 文件）。那两条分支依赖 SFTP 和 Electron 的 preload 桥
-   * （window.__mysshClip），Wails 版两者都没有，所以在 Wails 下它们
-   * 本来就走不到，只剩普通文字粘贴。SFTP 移除后直接统一成粘贴。
-   */
-  async smartPaste() {
-    await this.pasteClipboard();
-  }
+    /*
+     * Ctrl+V 粘贴。
+     *
+     * 分两种情况：
+     *   1. 剪贴板里有文件 → 弹系统文件框选文件，上传到远端 /tmp，
+     *      然后把远端路径贴到命令行（前面加 # 注释掉，不会被执行）
+     *   2. 纯文字 → 直接粘贴到终端
+     *
+     * 文件检测：浏览器剪贴板 API 读不到文件列表，所以这里改成
+     * "Ctrl+V 时如果按住 Shift，就走文件上传"的约定太隐晦了。
+     * 更好的做法：直接读剪贴板里有没有文件 —— 现代 WebView2 支持
+     * clipboard.read() 拿到 ClipboardItem，带 kind === 'file'。
+     * 拿不到就退回文字粘贴。
+     */
+    async smartPaste() {
+      // 先试着从剪贴板读文件
+      const files = await this.readClipboardFiles();
+      if (files && files.length) {
+        await this.uploadFilesToRemote(files);
+        return;
+      }
+      // 没有文件就按文字粘贴
+      await this.pasteClipboard();
+    }
+
+    /*
+     * 从剪贴板读文件列表。
+     *
+     * 只有 WebView2/Chromium 的 navigator.clipboard.read() 能拿到，
+     * 而且需要用户授权。拿不到返回空数组，调用方退回文字粘贴。
+     */
+    async readClipboardFiles() {
+      try {
+        if (typeof navigator === 'undefined' || !navigator.clipboard || !navigator.clipboard.read) {
+          return [];
+        }
+        const items = await navigator.clipboard.read();
+        const out = [];
+        for (const item of items) {
+          for (const type of item.types) {
+            if (type.startsWith('image/') || type === 'text/plain') continue;
+            const blob = await item.getType(type);
+            out.push({ blob, type });
+          }
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    }
+
+    /*
+     * 把剪贴板里的文件上传到远端。
+     *
+     * Wails 里没法直接把 Blob 交给 Go，所以：
+     *   - 先用系统文件框让用户重新选一次（最可靠，也能选多个）
+     *   - 选好后调 UploadToPane，后端分块 base64 写进终端
+     *
+     * 这一步不能省：剪贴板里的文件在浏览器沙箱里拿不到本地路径，
+     * 必须通过原生文件框才能读到真实文件。
+     */
+    async uploadFilesToRemote() {
+      const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
+      if (!app || typeof app.PickFiles !== 'function') {
+        this._notify('文件上传不可用（后端未就绪）');
+        return;
+      }
+      let picked;
+      try {
+        picked = await app.PickFiles({ title: '选择要上传到远端的文件' });
+      } catch (err) {
+        this._notify('打开文件选择框失败：' + (err && err.message ? err.message : err));
+        return;
+      }
+      const paths = (picked && picked.paths) || [];
+      if (!paths.length) return; // 用户取消
+
+      if (!this.paneId) {
+        this._notify('请先连接会话');
+        return;
+      }
+
+      this._notify(`正在上传 ${paths.length} 个文件…`);
+      let res;
+      try {
+        res = await app.UploadToPane({ paneId: this.paneId, localPaths: paths, remoteDir: '/tmp' });
+      } catch (err) {
+        this._notify('上传失败：' + (err && err.message ? err.message : err));
+        return;
+      }
+
+      const uploaded = (res && res.uploaded) || [];
+      const ok = uploaded.filter((x) => x.ok);
+      const bad = uploaded.filter((x) => !x.ok);
+      for (const b of bad) {
+        this._notify(`上传 ${b.name} 失败：${b.error || '未知错误'}`);
+      }
+      if (!ok.length) return;
+
+      const remotes = ok.map((x) => x.remote);
+      this.writeLine(`\x1b[36m[已上传到服务器] ${remotes.join('  ')}\x1b[0m`);
+      /*
+       * 贴在输入行前面加 # 当注释，然后自动回车把它执行掉：
+       * 注释不会运行任何东西，回显出来当记录，用户拿到一个干净的提示符。
+       */
+      this.pasteAsComment(`# ${remotes.join(' ')}`);
+    }
+
+    /*
+     * 把一行注释贴到输入行并自动回车。
+     * shell 把 # 开头的整行当注释，不会有任何副作用。
+     */
+    pasteAsComment(line) {
+      if (!this.term || this.disposed) return;
+      this.term.paste(line);
+      setTimeout(() => {
+        if (this.disposed) return;
+        this.send({ type: 'input', data: '\r' });
+      }, 120);
+    }
 
   selectAll() {
     if (this.term && !this.disposed) this.term.selectAll();
