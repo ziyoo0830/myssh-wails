@@ -1,5 +1,5 @@
 import React from 'react';
-import { openDialog, openSession, quitApp, useApp } from '../store.js';
+import { confirm, deleteSession, openDialog, openSession, quitApp, toast, useApp } from '../store.js';
 import Icon from './Icon.jsx';
 
 /** 首页只放最常用的几条，一条一行。 */
@@ -55,7 +55,7 @@ export default function Welcome({ onPick, onExit }) {
             <>
               <ul className="welcome-session-list">
                 {shown.map((session) => (
-                  <li key={session.id}>
+                  <li key={session.id} className="welcome-session-row">
                     <button
                       type="button"
                       className="welcome-session"
@@ -69,6 +69,36 @@ export default function Welcome({ onPick, onExit }) {
                       {!String(session.name || '').includes(session.host) && (
                         <span className="ws-host">{`${session.host}:${session.port}`}</span>
                       )}
+                    </button>
+                    {/*
+                     * 删除按钮：放在行右侧，只有鼠标悬停在这一行时才显眼。
+                     * 用 <button> 而不是 <a>，避免被当成链接拖拽；
+                     * stopPropagation 防止误触到外层的会话打开。
+                     */}
+                    <button
+                      type="button"
+                      className="welcome-session-del"
+                      title="删除这个会话"
+                      aria-label={`删除会话 ${session.name}`}
+                      onClick={async (event) => {
+                        event.stopPropagation();
+                        event.preventDefault();
+                        const ok = await confirm({
+                          title: '删除会话',
+                          message: `确定删除「${session.name}」吗？\n删除后无法恢复。`,
+                          danger: true,
+                          okLabel: '删除',
+                        });
+                        if (!ok) return;
+                        try {
+                          await deleteSession(session.id);
+                          toast(`已删除会话「${session.name}」`);
+                        } catch (err) {
+                          toast('删除失败：' + (err && err.message ? err.message : err));
+                        }
+                      }}
+                    >
+                      <Icon name="close" />
                     </button>
                   </li>
                 ))}

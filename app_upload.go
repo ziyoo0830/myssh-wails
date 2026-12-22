@@ -54,6 +54,68 @@ func (a *App) PickFiles(p map[string]interface{}) (interface{}, error) {
 }
 
 /*
+ * ReadFilesForZmodem 读取文件内容给 ZMODEM 上传用。
+ *
+ * 为什么要走 Go 而不是浏览器的 <input type="file">：
+ *   ZMODEM 的 on_detect 不是用户手势触发的，网页的 file input 打不开
+ *   （浏览器要求点击事件里才能弹框）。只有原生对话框可靠。
+ *
+ * 为什么分块返回而不是一次性返回全部：
+ *   一个 500 MB 的文件转成 JSON 数组会有几十亿个字符，
+ *   浏览器直接 OOM。这里按 2 MB 分块，前端自己拼接。
+ */
+func (a *App) ReadFilesForZmodem(p map[string]interface{}) (interface{}, error) {
+	path, _ := p["path"].(string)
+	if path == "" {
+		return nil, fmt.Errorf("缺少文件路径")
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("读取文件信息失败: %w", err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%s 是目录，ZMODEM 不支持传目录", path)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("打开文件失败: %w", err)
+	}
+	defer f.Close()
+
+	/*
+	 * 用 base64 分块传，不用整数数组。
+	 *
+	 * 整数数组（[]int）经 JSON 序列化后每个字节变成 "255," 这样的
+	 * 3-4 个字符 —— 2 MB 的块会膨胀到 8 MB 左右，解析也很慢。
+	 * base64 只膨胀 33%，2 MB 块约 2.7 MB，浏览器和 Go 处理起来都轻松得多。
+	 */
+	const chunkSize = 2 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(f, int64(info.Size())+1))
+	if err != nil {
+		return nil, fmt.Errorf("读取文件失败: %w", err)
+	}
+
+	chunks := make([]string, 0, (len(data)+chunkSize-1)/chunkSize)
+	for i := 0; i < len(data); i += chunkSize {
+		end := i + chunkSize
+		if end > len(data) {
+			end = len(data)
+		}
+		chunks = append(chunks, base64.StdEncoding.EncodeToString(data[i:end]))
+	}
+
+	return map[string]interface{}{
+		"name":    filepath.Base(path),
+		"size":    info.Size(),
+		"mtime":   info.ModTime().UnixMilli(),
+		"chunks":  chunks,
+		"encoded": "base64",
+	}, nil
+}
+
+/*
  * UploadToPane 把本地文件传到远端 /tmp。
  *
  * 参数：
@@ -209,3 +271,78 @@ func shellQuote(s string) string {
 
 // filepathBase 是 filepath.Base 的小包装，避免 import 冲突。
 func filepathBase(p string) string { return filepath.Base(p) }
+
+/*
+ * SaveFileForZmodem 让用户选保存位置，并把数据写到本地。
+ *
+ * 为什么不走浏览器的 Z.Browser.save_to_disk：
+ *   那会触发 WebView2 的内置下载流程，Windows 会弹一个系统「另存为」
+ *   对话框，默认目录是 Downloads。但 WebView2 的下载进程对那个目录
+ *   没有写权限（沙箱账户只读），于是报「你没有权限在此位置保存文件」。
+ *
+ *   这里用 Go 的 SaveFileDialog：对话框由主进程弹出，
+ *   文件也由主进程写，权限跟着 MySSH 进程走，不会有沙箱问题。
+ *
+ * 参数：
+ *   name  建议的文件名
+ *   data  base64 编码的文件内容（分块传，避免大文件撑爆 JSON）
+ */
+func (a *App) SaveFileForZmodem(p map[string]interface{}) (interface{}, error) {
+	if a.ctx == nil {
+		return nil, fmt.Errorf("应用尚未就绪")
+	}
+	name, _ := p["name"].(string)
+	if name == "" {
+		name = "download.bin"
+	}
+
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "保存文件",
+		DefaultFilename: name,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("打开保存对话框失败: %w", err)
+	}
+	// 用户取消
+	if path == "" {
+		return map[string]interface{}{"ok": false, "canceled": true}, nil
+	}
+
+	// 拼接分块内容
+	chunks, _ := p["chunks"].([]interface{})
+	if len(chunks) == 0 {
+		// 兼容直接传一个 base64 字符串
+		if s, ok := p["b64"].(string); ok && s != "" {
+			chunks = []interface{}{s}
+		}
+	}
+
+	f, err := os.Create(path)
+	if err != nil {
+		return nil, fmt.Errorf("创建文件失败: %w", err)
+	}
+	defer f.Close()
+
+	var total int64
+	for _, c := range chunks {
+		s, ok := c.(string)
+		if !ok {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return nil, fmt.Errorf("解码失败: %w", err)
+		}
+		n, err := f.Write(raw)
+		if err != nil {
+			return nil, fmt.Errorf("写入失败: %w", err)
+		}
+		total += int64(n)
+	}
+
+	return map[string]interface{}{
+		"ok":    true,
+		"path":  path,
+		"bytes": total,
+	}, nil
+}

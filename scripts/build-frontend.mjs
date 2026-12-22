@@ -56,6 +56,22 @@ if (fs.existsSync(xtermCss)) {
   fs.copyFileSync(xtermCss, path.join(out, 'xterm.css'));
 }
 
+/*
+ * zmodem.js：sz / rz 文件传输依赖它。
+ *
+ * 它是 UMD 格式的预编译包，末尾有 `window.Zmodem = r`，
+ * 必须用普通 <script> 加载（不能打进 ESM bundle），
+ * 否则 terminal.js 里的 `window.Zmodem` 是 undefined，
+ * installZmodem() 会直接 return，sz/rz 完全失效。
+ */
+const zmodemJs = path.join(fe, 'zmodem.js');
+if (fs.existsSync(zmodemJs)) {
+  fs.copyFileSync(zmodemJs, path.join(out, 'zmodem.js'));
+  console.log('[wails-frontend] 已复制 zmodem.js（sz/rz 支持）');
+} else {
+  console.warn('[wails-frontend] 警告：缺 frontend/zmodem.js，sz/rz 将不可用');
+}
+
 const total = fs
   .readdirSync(out, { recursive: true })
   .filter((f) => typeof f === 'string' && (f.endsWith('.js') || f.endsWith('.css') || f.endsWith('.html')))

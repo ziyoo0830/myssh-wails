@@ -1022,6 +1022,61 @@ html[data-theme='dark'] {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+
+/*
+ * 已保存会话行：右侧挂一个删除按钮。
+ *
+ * 按钮默认透明（避免一排红叉太吵），鼠标移到这一行时才浮现；
+ * 悬停按钮本身变红，提示这是破坏性操作。
+ */
+.welcome-session-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.welcome-session-row .welcome-session {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.welcome-session-del {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--text-3);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms var(--ease), background 120ms var(--ease), color 120ms var(--ease);
+}
+
+/* 鼠标移到行上、或键盘 Tab 到按钮时显示 */
+.welcome-session-row:hover .welcome-session-del,
+.welcome-session-del:focus-visible {
+  opacity: 1;
+}
+
+.welcome-session-del:hover {
+  color: var(--danger);
+  background: rgba(255, 59, 48, 0.12);
+}
+
+.welcome-session-del:focus-visible {
+  outline: 2px solid var(--danger);
+  outline-offset: -1px;
+}
+
+.welcome-session-del svg {
+  width: 12px;
+  height: 12px;
+}
 .welcome-session-more,
 .welcome-session-empty {
   font-size: 11.5px;
@@ -1685,4 +1740,3 @@ html[data-theme='dark'] {
   padding: 1px 5px;
   border-radius: 4px;
 }
-

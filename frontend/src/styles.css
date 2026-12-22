@@ -279,8 +279,18 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 #panes { flex: 1 1 auto; position: relative; min-height: 0; background: #000; }
 .pane { position: absolute; inset: 0; display: none; }
 .pane.active { display: block; }
-.term-host { position: absolute; inset: 0; padding: 0; background: #000; }
-.term-host .xterm { height: 100%; padding: 1px 2px; }
+/*
+ * 内边距放在 .term-host 上，不要放在 .xterm 上。
+ *
+ * FitAddon 用容器的 clientHeight / clientWidth 算行列数。原来把
+ * 1px 2px 的 padding 加在 .xterm 上，它算出的可用高度比实际显示区域
+ * 多 2px —— 余量不足一行时 rows 会算多一行，最后一行被挤出可视区，
+ * 输入时光标就画在提示符上（看起来像"字符覆盖了提示符"）。
+ *
+ * 放在 .term-host 后，FitAddon 量到的是去掉内边距的真实内容区。
+ */
+.term-host { position: absolute; inset: 0; padding: 1px 2px; background: #000; }
+.term-host .xterm { height: 100%; padding: 0; }
 .term-host .xterm-viewport { background: transparent !important; }
 .term-host .xterm-screen { outline: none; }
 

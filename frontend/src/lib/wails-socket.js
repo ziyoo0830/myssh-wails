@@ -212,6 +212,28 @@ export class WailsSocket {
         app.WritePane({ id: this.paneId, data: msg.data }).catch(() => {});
         break;
 
+      /*
+       * input-b64：ZMODEM 协议数据走这里。
+       *
+       * 二进制字节没法直接塞进 JSON 字符串（会遇到编码问题），
+       * 所以 terminal.js 的 sendRaw() 用 base64 发过来，这里解码回字节。
+       * 少了这个分支，sz/rz 的所有握手包都会被丢掉 —— 表现就是
+       * 远端一直发 "CCCCCCCC" 重试、**B0 头漏到屏幕上、终端卡死。
+       */
+      case 'input-b64': {
+        if (!this.paneId || !msg.b64) return;
+        let bin = '';
+        try {
+          bin = atob(msg.b64);
+        } catch {
+          return;
+        }
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        app.WritePaneBytes({ id: this.paneId, bytes: Array.from(bytes) }).catch(() => {});
+        break;
+      }
+
       case 'resize':
         if (!this.paneId) return;
         app.ResizePane({ id: this.paneId, cols: msg.cols, rows: msg.rows }).catch(() => {});

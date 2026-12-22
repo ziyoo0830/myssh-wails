@@ -29,7 +29,12 @@
  */
 .overlay.overlay-anchored {
   border-radius: 10px;
-  padding: 12px;
+  /*
+   * 不设 padding：遮罩尺寸已经精确等于窗格矩形，
+   * 再加内边距会让 dialog 的可用区域变小，居中位置偏移。
+   * 弹窗和窗格边缘的间隙由 .dialog 自己的 max-height/max-width 控制。
+   */
+  padding: 0;
   background: color-mix(in srgb, var(--scrim) 88%, transparent);
 }
 

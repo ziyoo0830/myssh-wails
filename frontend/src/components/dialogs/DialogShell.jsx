@@ -188,7 +188,18 @@ export default function DialogShell({
               left: `${anchorRect.left}px`,
               width: `${anchorRect.width}px`,
               height: `${anchorRect.height}px`,
-              inset: 'auto',
+              /*
+               * 必须显式写 right / bottom 为 auto。
+               *
+               * 之前用 `inset: 'auto'` 想一次抵消 CSS 里的 `inset: 0`，
+               * 但 inset 是较新的简写属性，某些 WebView2 版本不认，
+               * 于是 CSS 的 right:0 / bottom:0 仍然生效 ——
+               * 遮罩被同时按 top+left+width+height 和 right+bottom 约束，
+               * 弹窗就被挤到窗格右下角，而不是正中间。
+               */
+              right: 'auto',
+              bottom: 'auto',
+              padding: 0,
             }
           : undefined
       }

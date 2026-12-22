@@ -79,6 +79,19 @@ export default function TerminalPane({ tab, pane, active }) {
     const existing = getTerminal(pane.id);
     if (existing && !existing.disposed && existing.term && existing.term.element) {
       try {
+        /*
+         * 标记接管：旧组件 cleanup 里挂了个 400ms 的销毁定时器，
+         * 这里取消它，否则终端会在搬完 DOM 之后被销毁。
+         */
+        /*
+         * 用计数器而不是布尔值：分裂可能连续发生多次，
+         * 每次接管都要能抵消掉对应的那次延迟销毁。
+         */
+        existing._adoptCount = (existing._adoptCount || 0) + 1;
+        if (existing._disposeTimer) {
+          clearTimeout(existing._disposeTimer);
+          existing._disposeTimer = null;
+        }
         host.replaceChildren(existing.term.element);
         sessionRef.current = existing;
         existing.hostEl = host;
@@ -105,10 +118,25 @@ export default function TerminalPane({ tab, pane, active }) {
           if (activeRef.current) existing.focus();
         });
         /*
-         * cleanup 什么都不做：会话还活着，归属权在 store 里。
-         * 真正销毁发生在窗格关闭时（closePane -> dispose）。
+         * 这个新组件的 cleanup 也要保护会话不被销毁 ——
+         * 下次再分裂时同样需要它活着。所以这里也走延迟销毁，
+         * 并且先清掉 _adopted 让下一次接管能重新置位。
          */
-        return undefined;
+        return () => {
+          if (sessionRef.current === existing) sessionRef.current = null;
+          /*
+           * 记下销毁时的接管代数。400ms 后如果代数变了，
+           * 说明已经有新组件接管，不要销毁。
+           */
+          const myGen = existing._adoptCount;
+          const stillOpen = getState().tabs.some((t) => t.panes.some((p) => p.id === pane.id));
+          const t2 = setTimeout(() => {
+            if (existing._adoptCount !== myGen) return; // 被接管了
+            if (getTerminal(pane.id) === existing) unregisterTerminal(pane.id);
+            existing.dispose({ closePane: !stillOpen });
+          }, 400);
+          existing._disposeTimer = t2;
+        };
       } catch (err) {
         // 搬 DOM 失败就退回重建，至少能用
         try {
@@ -174,9 +202,26 @@ export default function TerminalPane({ tab, pane, active }) {
     return () => {
       cancelAnimationFrame(raf);
       if (sessionRef.current === session) sessionRef.current = null;
-      if (getTerminal(pane.id) === session) unregisterTerminal(pane.id);
+      /*
+       * 不要在这里立刻 dispose。
+       *
+       * React 分裂窗格时的执行顺序是：
+       *   旧组件 cleanup() → 新组件 effect()
+       * 如果在 cleanup 里直接 dispose，会话已经从 store 移除，
+       * 新组件的复用分支就永远拿不到它，终端只能重建（整屏刷一遍）。
+       *
+       * 改成延迟销毁：先把会话留在 store 里，给新组件一个机会接管。
+       * 新组件接管时会设 session._adopted = true，这里看到就取消销毁。
+       * 如果 400ms 内没人接管（真的是关窗格/切标签页），再真正销毁。
+       */
       const paneStillOpen = getState().tabs.some((t) => t.panes.some((p) => p.id === pane.id));
-      session.dispose({ closePane: !paneStillOpen });
+      const myGen = session._adoptCount || 0;
+      const timer = setTimeout(() => {
+        if ((session._adoptCount || 0) !== myGen) return; // 已被新组件接管
+        if (getTerminal(pane.id) === session) unregisterTerminal(pane.id);
+        session.dispose({ closePane: !paneStillOpen });
+      }, 400);
+      session._disposeTimer = timer;
     };
     // The session is bound to the pane id for its whole lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -320,10 +365,22 @@ export default function TerminalPane({ tab, pane, active }) {
       {(() => {
         if (!zmodem || !zmodem.active) return null;
         /*
-         * 桌面版 rz 由主进程弹原生「选择文件」对话框，底部提示条就是多余的；
-         * 只有真的开始传输（有进度）或浏览器里没有原生对话框时才显示。
+         * 桌面版 rz 由 Go 后端弹原生「选择文件」对话框，底部提示条就是多余的。
+         *
+         * 之前这里判断的是 window.__mysshFiles（Electron 的 preload 桥），
+         * Wails 里没有这个对象，条件永远 false —— 于是系统文件框和
+         * ZMODEM 面板同时弹出来，两个框叠在一起很碍事。
+         *
+         * 现在判断 Wails 的 window.go：只要有后端就说明能弹原生对话框，
+         * 等文件期间不显示底部面板。真的开始传输（有 progress）时才显示，
+         * 那时是给进度用的，不是让用户再选一次文件。
          */
-        const nativePick = typeof window !== 'undefined' && window.__mysshFiles && window.__mysshFiles.active;
+        const nativePick =
+          typeof window !== 'undefined' &&
+          window.go &&
+          window.go.main &&
+          window.go.main.App &&
+          typeof window.go.main.App.PickFiles === 'function';
         const progress = zmodemProgress || zmodem.progress;
         const waitingForPick = Boolean(zmodem.upload) && !progress;
         if (nativePick && waitingForPick) return null;

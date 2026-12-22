@@ -54,6 +54,8 @@ const ROUTES = {
     /* ---------- 文件上传（Ctrl+V 粘贴文件） ---------- */
     'POST /api/files/pick': (p) => app().PickFiles(p),
     'POST /api/files/upload': (p) => app().UploadToPane(p),
+    'GET /api/clipboard/files': () => app().ReadClipboardFiles(),
+    'POST /api/files/save': (p) => app().SaveFileForZmodem(p),
   };
 
 /** 把 URL + 查询参数 + 请求体解析成 payload */

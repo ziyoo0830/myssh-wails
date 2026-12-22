@@ -14,6 +14,13 @@
 </head>
 <body>
   <div id="root"></div>
+  <!--
+    zmodem.js 是 UMD 包，末尾执行 window.Zmodem = ... 。
+    必须用普通 script 加载，且要在 main.js 之前：
+    terminal.js 的 installZmodem() 读的是 window.Zmodem，
+    拿不到就直接 return，sz / rz 会完全不可用。
+  -->
+  <script src="./zmodem.js"></script>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

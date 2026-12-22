@@ -217,6 +217,43 @@ func (a *App) WritePane(p map[string]interface{}) error {
 	return a.writePaneInternal(id, []byte(data))
 }
 
+/*
+ * WritePaneBytes 写原始字节到终端。
+ *
+ * 和 WritePane 的区别：WritePane 收字符串，适合用户输入；
+ * 这个收字节数组，专给 ZMODEM 这类二进制协议用。
+ *
+ * 为什么不用 base64 字符串：ZMODEM 传输的是任意字节（含 0x00、0xFF），
+ * 走 JSON 字符串会被转义或截断。前端把字节数组传过来，
+ * 每个元素是 0–255 的整数，Go 这边直接还原成 []byte。
+ */
+func (a *App) WritePaneBytes(p map[string]interface{}) error {
+	id, _ := p["id"].(string)
+
+	var raw []byte
+	switch v := p["bytes"].(type) {
+	case []interface{}:
+		raw = make([]byte, 0, len(v))
+		for _, item := range v {
+			switch n := item.(type) {
+			case float64:
+				raw = append(raw, byte(int(n)&0xFF))
+			case int:
+				raw = append(raw, byte(n&0xFF))
+			}
+		}
+	case []byte:
+		raw = v
+	case string:
+		raw = []byte(v)
+	}
+
+	if len(raw) == 0 {
+		return nil
+	}
+	return a.writePaneInternal(id, raw)
+}
+
 // ResizePane 调整终端大小
 func (a *App) ResizePane(p map[string]interface{}) error {
 	id, _ := p["id"].(string)

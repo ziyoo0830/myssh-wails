@@ -1,32 +1,46 @@
-feat: 恢复 Ctrl+V 粘贴文件上传
+fix: ZMODEM 一系列问题（sz 保存权限、取消后乱码、焦点、提示符截断）
 
-之前移除 SFTP 时把文件上传功能一起删掉了（smartPaste 被简化成只粘贴文字），
-但用户需要这个功能。
+1. sz 保存报"没有权限在此位置保存文件"
+   根因：Z.Browser.save_to_disk 触发 WebView2 内置下载，
+   Windows 弹的系统框默认落在 Downloads，而 WebView2 下载进程
+   是沙箱账户，对那个目录只有只读权限。
+   修复：新增 Go 的 SaveFileForZmodem，对话框和写盘都由主进程做。
 
-新增后端（app_upload.go）：
-- PickFiles        弹系统文件选择框，支持多选
-- UploadToPane     把本地文件传到远端 /tmp
+2. 取消 rz 后提示符前有乱码方块
+   根因：abort() 发的 CAN×5 + BS×5 被远端 pty 原样回显，
+   而 handleData 里没用 _zmodemQuietUntil，噪音直接漏到屏幕。
+   修复：handleData 加静默期过滤，窗口 1500ms → 3000ms
+   （实测回显常在 1.5 秒后才到）。
 
-上传实现：
-不走 SFTP（模块已移除），改用 PTY 标准输入 + heredoc：
-  base64 -d > '/tmp/xxx' <<'MYSSH_UPLOAD_EOF'
-  <分块 base64，每行 76 字符>
-  MYSSH_UPLOAD_EOF
-好处是只要 SSH 能连就一定可用，不依赖服务器装没装 sftp-server。
-分块 4 MB，heredoc 逐行喂给 base64 -d，内存占用恒定。
+3. 取消后光标不聚焦
+   根因：cancelZmodem 里只有单次 this.focus()，
+   此时远端还没画完提示符、系统文件框也刚关（焦点在归还中）。
+   修复：改用 _restoreFocus()，重试 5 次（0/80/250/600/1200ms）。
 
-前端（terminal.js）：
-- smartPaste 先试 navigator.clipboard.read() 读剪贴板文件
-- 有文件 → 弹系统框 → UploadToPane
-- 没有 → 普通文字粘贴
-- 上传成功后把远端路径以 # 注释形式贴到命令行
+4. 半个提示符（如 "y3138@de"）
+   根因：sentry.consume() 内部维护 _cache，没匹配到签名时执行
+   _cache.splice(21) 只留最后 21 字节，其余丢弃；而 _to_terminal
+   只传当前块，_cache 里扣住的部分永远输出不出来。
+   修复：handleData 自己判断 "**"+ZDLE 签名，正常输出完全不经过
+   zmodem.js 的缓存，只有真看到签名才交给 sentry。
 
-bridge 新增路由：
-- POST /api/files/pick
-- POST /api/files/upload
+5. rz 同时弹系统框和 ZMODEM 面板
+   根因：TerminalPane 判断的是 window.__mysshFiles（Electron
+   preload 桥），Wails 里不存在，条件永远 false。
+   修复：改判 window.go.main.App.PickFiles。
 
-实测（真实服务器 192.168.18.128）：
-  上传 31 字节文件 → 远端 cat 内容完全一致
+6. Ctrl+V 粘贴文件没反应
+   根因：资源管理器复制文件放的是 CF_HDROP（Windows 专有格式），
+   Chromium 的 navigator.clipboard.read() 读不到。
+   修复：新增 app_clipboard_files.go，用 Win32 API 读 CF_HDROP。
 
-注意：WebView2 的剪贴板 API 读不到本地文件路径，
-所以有文件时仍需弹一次系统文件框让用户确认。
+7. 欢迎页加会话删除按钮
+   每行右侧一个 × 按钮，悬停时浮现，点了弹确认框。
+
+8. 其他
+   - 欢迎页文案：粘贴（文件自动上传到 /tmp）→ 粘贴
+   - 删掉 Ctrl+K Agent 状态（功能已移除）
+   - settings.json / sessions.json 解析容错 UTF-8 BOM
+   - TUI 主题应用到欢迎页（applyTheme 传参、补全样式）
+   - 终端内边距从 .xterm 移到 .term-host（FitAddon 量尺寸更准）
+   - 确认框 anchor 用 right/bottom:auto 而不是 inset:auto

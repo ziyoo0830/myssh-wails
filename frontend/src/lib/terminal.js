@@ -440,25 +440,67 @@ export class TerminalSession {
   zmodemToTerminal(octets) {
     if (this.zmodemActive) return;
     let bytes = octets instanceof Uint8Array ? Array.from(octets) : Array.from(octets || []);
+
+    /*
+     * 取消 ZMODEM 后远端 pty 会把我们发过去的 CAN/BS 序列原样回显，
+     * 屏幕上就是一串方块乱码（出现在提示符前面）。
+     *
+     * 过滤窗口从 1500ms 延长到 3000ms：实测回显经常在 1.5 秒之后才到，
+     * 窗口太短就漏过去了。
+     */
     if (Date.now() < this._zmodemQuietUntil) {
       bytes = this.stripZmodemNoise(bytes);
-      if (!bytes.length) return;
     }
+    if (bytes.length) this.writeBytes(bytes);
+  }
+
+  /** 旧的复杂判断逻辑，已废弃但保留以防回退 */
+  zmodemToTerminalLegacy(octets) {
+    if (this.zmodemActive) return;
+    let bytes = octets instanceof Uint8Array ? Array.from(octets) : Array.from(octets || []);
+    if (Date.now() >= this._zmodemQuietUntil) {
+      if (bytes.length) this.writeBytes(bytes);
+      return;
+    }
+    bytes = this.stripZmodemNoise(bytes);
+    if (!bytes.length) return;
     const pending = this._zhold ? this._zhold.concat(bytes) : bytes;
-    const looksLikeHeader = (list) => {
+    /*
+     * 只在真的看到完整头时才扣数据。
+     * 静默期内出现的 "**"+ZDLE 是残留协议字节，必须挡掉。
+     */
+    const hasFullHeader = (list) => {
       for (let i = 0; i + 2 < list.length; i += 1) {
         if (list[i] === 42 && list[i + 1] === 42 && list[i + 2] === 24) return true;
       }
-      // "**" may be split across packets; hold while the tail could still grow
-      // into a signature.
-      const last = list[list.length - 1];
-      const prev = list[list.length - 2];
-      return last === 42 || (last === 24 && prev === 42);
+      return false;
     };
-    if (looksLikeHeader(pending)) {
+    if (hasFullHeader(pending)) {
       this._zhold = pending;
       if (this._zholdTimer) clearTimeout(this._zholdTimer);
       this._zholdTimer = setTimeout(() => this.releaseZmodemHold(), 150);
+      return;
+    }
+    /*
+     * 块尾可能是被切开的头："**" 结尾，或者 "*"+ZDLE 结尾。
+     * 这时只扣住尾部那几个字节，前面正常内容立刻输出，
+     * 避免"整块延迟"造成的半截提示符。
+     */
+    const tailHold = (list) => {
+      const n = list.length;
+      if (n >= 2 && list[n - 2] === 42 && list[n - 1] === 42) return 2;
+      if (n >= 2 && list[n - 1] === 24 && list[n - 2] === 42) return 2;
+      return 0;
+    };
+    const holdN = tailHold(pending);
+    if (holdN > 0) {
+      const cut = pending.length - holdN;
+      const head = pending.slice(0, cut);
+      const tail = pending.slice(cut);
+      this._zhold = tail;
+      if (this._zholdTimer) clearTimeout(this._zholdTimer);
+      this._zholdTimer = setTimeout(() => this.releaseZmodemHold(), 150);
+      if (head.length) this.writeBytes(head);
       return;
     }
     this.releaseZmodemHold();
@@ -878,18 +920,85 @@ export class TerminalSession {
     }
     if (msg.replay) {
       this.write(this.decoder.decode(bytes, { stream: true }));
-    } else if (this.sentry) {
-      try {
-        this.sentry.consume(bytes);
-      } catch {
-        // A malformed ZMODEM detection must not take the whole terminal
-        // down; fall back to rendering the bytes as ordinary output.
-        this.write(this.decoder.decode(bytes, { stream: true }));
-      }
-      this.replayPending = false;
-    } else {
-      this.write(this.decoder.decode(bytes, { stream: true }));
+      return;
     }
+
+    /*
+     * 取消 ZMODEM 后的静默期：过滤远端回显的协议噪音。
+     *
+     * abort() 会发 CAN×5 + BS×5，远端 pty 把这些字节原样回显回来，
+     * 屏幕上就是提示符前面一串方块（截图里那个乱码）。
+     * 静默期内把 CAN(0x18) / BS(0x08) 和 "**" 开头的十六进制头全部丢掉。
+     *
+     * 窗口 3000ms：实测回显经常在 1.5 秒后才到，原来设 1500 会漏。
+     */
+    if (Date.now() < this._zmodemQuietUntil) {
+      const cleaned = this.stripZmodemNoise(bytes);
+      if (cleaned.length) this.writeBytes(cleaned);
+      return;
+    }
+
+    /*
+     * ZMODEM 检测：自己判断签名，不把数据流交给 sentry.consume()。
+     *
+     * 为什么不用 sentry.consume：
+     *   zmodem.js 内部维护一个 _cache，没匹配到签名时执行
+     *   `_cache.splice(21)` —— 只保留最后 21 字节，其余直接丢弃。
+     *   而 _to_terminal 只传「当前块」，_cache 里被扣住的部分
+     *   永远输出不出来。表现就是提示符被吃掉半截（比如只剩 "y3138@de"）。
+     *
+     * 现在的做法：
+     *   1. 正常数据立刻写终端，一个字不扣
+     *   2. 只有真的看到 "**\x18"（ZMODEM 签名）才交给 sentry 处理
+     *   3. 签名可能被切在块边界，所以只扣住尾部 2 字节等下一块
+     */
+    if (!this.sentry) {
+      this.write(this.decoder.decode(bytes, { stream: true }));
+      return;
+    }
+
+    const all = this._zhold ? this._zhold.concat(bytes) : bytes;
+    this._zhold = null;
+
+    // 找签名 "**" + ZDLE(0x18)
+    let sigAt = -1;
+    for (let i = 0; i + 2 < all.length; i += 1) {
+      if (all[i] === 42 && all[i + 1] === 42 && all[i + 2] === 24) {
+        sigAt = i;
+        break;
+      }
+    }
+
+    if (sigAt < 0) {
+      /*
+       * 没有签名：只把可能被切开的尾部留下来等下一块，
+       * 前面全部立刻输出。尾部最多 2 字节（"**" 或 "*\x18"）。
+       */
+      const n = all.length;
+      let hold = 0;
+      if (n >= 1 && all[n - 1] === 42) hold = 1;
+      if (n >= 2 && all[n - 1] === 42 && all[n - 2] === 42) hold = 2;
+      if (n >= 2 && all[n - 1] === 24 && all[n - 2] === 42) hold = 2;
+
+      if (hold > 0) {
+        const cut = n - hold;
+        if (cut > 0) this.writeBytes(all.slice(0, cut));
+        this._zhold = all.slice(cut);
+      } else if (n > 0) {
+        this.writeBytes(all);
+      }
+      return;
+    }
+
+    // 找到签名：签名之前的内容正常输出，签名及之后交给 sentry
+    if (sigAt > 0) this.writeBytes(all.slice(0, sigAt));
+    try {
+      this.sentry.consume(all.slice(sigAt));
+    } catch {
+      // 解析失败就当普通输出，不能让终端挂掉
+      this.writeBytes(all.slice(sigAt));
+    }
+    this.replayPending = false;
   }
 
   async handleHostKey(msg) {
@@ -1095,9 +1204,18 @@ export class TerminalSession {
         clearInterval(this._zmodemWatchdog);
         this._zmodemWatchdog = null;
       }
-      this._zmodemQuietUntil = Date.now() + 1500;
+      this._zmodemQuietUntil = Date.now() + 3000;
       this.setZmodem(false);
-      this.focus();
+      /*
+       * 焦点恢复要延迟 + 重试。
+       *
+       * 立刻 focus() 通常无效：此时 ZMODEM 会话刚结束，
+       * 远端还没把提示符画出来，而且 iframe/对话框可能还占着焦点。
+       * 实测用户必须手动点一下终端才能继续输入。
+       *
+       * 这里做 3 次尝试（0 / 120 / 400 ms），前一次失败后一次兜底。
+       */
+      this._restoreFocus();
       this._notify('ZMODEM 传输结束');
     };
 
@@ -1164,14 +1282,18 @@ export class TerminalSession {
             })
             .then((payloads) => {
               if (this.disposed) return;
-              const Z = this.Zmodem || window.Zmodem;
-              const body = chunks.length ? chunks : payloads;
-              if (Z && Z.Browser && typeof Z.Browser.save_to_disk === 'function') {
-                Z.Browser.save_to_disk(body, details.name);
-                this._notify(`ZMODEM 已接收 ${details.name}（${details.size} 字节）`);
-              } else {
-                this._notify('ZMODEM 接收失败：浏览器端 ZMODEM 不可用');
-              }
+              /*
+               * 用 Go 的保存对话框，不用 Z.Browser.save_to_disk。
+               *
+               * save_to_disk 会触发 WebView2 的内置下载，Windows 弹出
+               * 一个默认目录是 Downloads 的系统「另存为」框，而 WebView2
+               * 的下载进程对那个目录没有写权限（沙箱账户只读），
+               * 于是报「你没有权限在此位置保存文件」。
+               *
+               * 走 Go 的话对话框和写文件都由 MySSH 主进程做，权限跟着
+               * 主进程走，不会有沙箱问题。
+               */
+              this.saveZmodemFile(details, chunks, payloads);
               /*
                * 文件已经交给浏览器保存，立刻松开引用。
                * 一个 500MB 的文件在这里会占满 500MB 内存，直到 GC 才发现没人用；
@@ -1192,7 +1314,7 @@ export class TerminalSession {
                   clearInterval(this._zmodemWatchdog);
                   this._zmodemWatchdog = null;
                 }
-                this._zmodemQuietUntil = Date.now() + 1500;
+                this._zmodemQuietUntil = Date.now() + 3000;
                 this.setZmodem(false);
                 this.focus();
               }
@@ -1217,29 +1339,120 @@ export class TerminalSession {
     }
 
     /*
-     * 桌面版（Electron）里直接弹原生「选择文件」对话框：ZMODEM 检测不是用户
-     * 手势，网页 file input 打不开，只有主进程的原生对话框可靠。
-     * 浏览器里退回到下方工具条的「选择文件…」按钮。
+     * 弹原生「选择文件」对话框。
+     *
+     * ZMODEM 的 on_detect 不是用户手势触发的，网页的 <input type="file">
+     * 打不开（浏览器要求在点击事件里才能弹框）。Electron 版靠 preload 桥
+     * window.__mysshFiles，Wails 版没有这个桥 —— 之前这段代码整段被跳过，
+     * 所以 rz 永远弹不出选择框，远端只能一直发 CCCCCCC。
+     *
+     * 现在改成调 Go 的 PickFiles + ReadFilesForZmodem：
+     * 原生对话框选文件，Go 读内容分块传回来，再交给 zmodem.js 发送。
      */
-    const picker = typeof window !== 'undefined' ? window.__mysshFiles : null;
-    if (picker && picker.active && typeof picker.pick === 'function') {
-      this.setZmodem(true, 'ZMODEM 上传：正在选择文件…', true);
-      Promise.resolve(picker.pick())
-        .then((result) => {
-          if (this.disposed || this.zsession !== zsession) return;
-          if (!result || !result.ok || !result.files || !result.files.length) {
-            this.cancelZmodem();
-            return;
-          }
-          const files = result.files.map(
-            (file) => new File([file.data], file.name, { lastModified: file.mtime || Date.now() })
-          );
-          this.sendZmodemFiles(files);
-        })
-        .catch(() => this.cancelZmodem());
-    }
+    this.setZmodem(true, 'ZMODEM 上传：正在选择文件…', true);
+    this.pickFilesForZmodem()
+      .then((files) => {
+        if (this.disposed || this.zsession !== zsession) return;
+        if (!files || !files.length) {
+          this.cancelZmodem();
+          return;
+        }
+        this.sendZmodemFiles(files);
+      })
+      .catch((err) => {
+        if (this.disposed) return;
+        this._notify('ZMODEM 选择文件失败：' + (err && err.message ? err.message : err));
+        this.cancelZmodem();
+      });
   }
 
+  /*
+   * 让用户选文件并把内容读成 File 对象，供 zmodem.js 发送。
+   *
+   * 两步：PickFiles 拿路径 → ReadFilesForZmodem 读内容。
+   * 返回 File[]，空数组表示用户取消。
+   */
+  async pickFilesForZmodem() {
+    const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
+    if (!app || typeof app.PickFiles !== 'function') {
+      throw new Error('文件选择不可用（后端未就绪）');
+    }
+
+    const picked = await app.PickFiles({ title: '选择要通过 ZMODEM 发送的文件' });
+    const paths = (picked && picked.paths) || [];
+    if (!paths.length) return [];
+
+    const files = [];
+    for (const path of paths) {
+      const res = await app.ReadFilesForZmodem({ path });
+      if (!res || !res.chunks) continue;
+
+      /*
+       * 把 base64 分块拼回完整字节。
+       * 用 base64 而不是整数数组：后端传 []int 会让 JSON 膨胀 3-4 倍。
+       */
+      const parts = [];
+      for (const b64 of res.chunks) {
+        const bin = atob(b64);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
+        parts.push(arr);
+      }
+      let total = 0;
+      for (const p of parts) total += p.length;
+      const buf = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) {
+        buf.set(p, off);
+        off += p.length;
+      }
+
+      files.push(new File([buf], res.name, { lastModified: res.mtime || Date.now() }));
+    }
+    return files;
+  }
+
+  /*
+   * 保存 ZMODEM 接收到的文件。
+   *
+   * 走 Go 的 SaveFileForZmodem：对话框和写文件都由主进程做，
+   * 权限跟着 MySSH 进程走。不用 Z.Browser.save_to_disk ——
+   * 那会触发 WebView2 内置下载，Windows 弹的系统「另存为」框
+   * 默认落在 Downloads，而 WebView2 下载进程对那里只读，
+   * 报「你没有权限在此位置保存文件」。
+   */
+  async saveZmodemFile(details, chunks, payloads) {
+    const name = (details && details.name) || 'download.bin';
+    const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
+    if (!app || typeof app.SaveFileForZmodem !== 'function') {
+      this._notify('保存不可用（后端未就绪）');
+      return;
+    }
+
+    const parts = Array.isArray(chunks) && chunks.length ? chunks : (payloads || []);
+    const b64Chunks = [];
+    for (const p of parts) {
+      if (!p) continue;
+      let u8;
+      if (p instanceof Uint8Array) u8 = p;
+      else if (Array.isArray(p)) u8 = Uint8Array.from(p);
+      else continue;
+      let bin = '';
+      for (let i = 0; i < u8.length; i += 1) bin += String.fromCharCode(u8[i]);
+      b64Chunks.push(btoa(bin));
+    }
+
+    try {
+      const res = await app.SaveFileForZmodem({ name, chunks: b64Chunks });
+      if (!res || !res.ok) {
+        this._notify(res && res.canceled ? '已取消保存' : '保存失败');
+        return;
+      }
+      this._notify('已保存 ' + name + ' -> ' + res.path + '（' + res.bytes + ' 字节）');
+    } catch (err) {
+      this._notify('保存失败：' + (err && err.message ? err.message : err));
+    }
+  }
   sendZmodemFiles(files) {
     const list = Array.from(files || []);
     if (!list.length) {
@@ -1338,7 +1551,7 @@ export class TerminalSession {
       this._zmodemWatchdog = null;
     }
     this.discardZmodemHold();
-    this._zmodemQuietUntil = Date.now() + 1500;
+    this._zmodemQuietUntil = Date.now() + 3000;
     if (zsession) {
       /*
        * Cancel means "tell the peer to give up": CAN×5 + BS×5 makes rz/sz
@@ -1372,7 +1585,14 @@ export class TerminalSession {
       /* ignore */
     }
     this.setZmodem(false);
-    this.focus();
+    /*
+     * 用 _restoreFocus 而不是直接 focus()。
+     *
+     * 取消的瞬间远端还在处理 CAN 序列、提示符还没画出来，
+     * 立刻 focus() 经常抢不到焦点（用户得再点一下终端才能打字）。
+     * _restoreFocus 会在 0 / 120 / 400ms 各试一次。
+     */
+    this._restoreFocus();
   }
 
   /* ------------------------------------------------------------------ */
@@ -1405,6 +1625,39 @@ export class TerminalSession {
     } catch {
       /* ignore */
     }
+  }
+
+  /*
+   * 多次尝试把焦点还给终端。
+   *
+   * ZMODEM 结束后立刻 focus() 常常不生效：远端可能还没画完提示符，
+   * 也可能有别的元素（文件对话框残留、工具栏按钮）暂时占着焦点。
+   * 分三次重试，每次检查当前焦点是否已经在终端里，已经在就不再打扰。
+   */
+  _restoreFocus() {
+    if (this.disposed) return;
+    const tryFocus = () => {
+      if (this.disposed || !this.term) return;
+      try {
+        const el = this.term.element;
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        // 焦点已经在终端内部就不用再抢
+        if (el && active && el.contains(active)) return;
+        this.term.focus();
+      } catch {
+        /* ignore */
+      }
+    };
+    /*
+     * 多试几次，覆盖不同延迟：
+     *   0ms   —— 正常情况下立刻生效
+     *   80ms  —— 提示符刚画完
+     *   250ms —— 文件对话框关闭、焦点归还系统之后
+     *   600ms —— 兜底（有的系统关框动画要半秒）
+     *   1200ms —— 最后兜底
+     */
+    tryFocus();
+    [80, 250, 600, 1200].forEach((ms) => setTimeout(tryFocus, ms));
   }
 
   write(text) {
@@ -1683,16 +1936,53 @@ export class TerminalSession {
      * clipboard.read() 拿到 ClipboardItem，带 kind === 'file'。
      * 拿不到就退回文字粘贴。
      */
-    async smartPaste() {
-      // 先试着从剪贴板读文件
-      const files = await this.readClipboardFiles();
-      if (files && files.length) {
-        await this.uploadFilesToRemote(files);
-        return;
+  async smartPaste() {
+    /*
+     * 诊断日志：粘贴这条链路涉及好几个环节（Go 读剪贴板、
+     * paneId 是否就绪、上传接口），出问题时只看界面看不出卡在哪一步。
+     * 每一步都写进 frontend.log，排查时直接翻文件。
+     */
+    const dbg = (msg) => {
+      try {
+        const a = window.go && window.go.main && window.go.main.App;
+        if (a && typeof a.LogFrontend === 'function') {
+          a.LogFrontend({ level: 'info', message: '[粘贴] ' + msg }).catch(() => {});
+        }
+      } catch {
+        /* ignore */
       }
-      // 没有文件就按文字粘贴
-      await this.pasteClipboard();
+    };
+
+    /*
+     * 先问 Go 剪贴板里有没有文件。
+     *
+     * 必须走 Go：资源管理器 Ctrl+C 复制文件时放的是 CF_HDROP，
+     * Chromium 的 navigator.clipboard.read() 读不到这个 Windows
+     * 专有格式，所以在浏览器侧判断永远返回"没有文件"，
+     * 用户按 Ctrl+V 就会完全没反应。
+     */
+    const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
+    dbg(`window.go 存在=${Boolean(app)} paneId=${this.paneId || '(空)'}`);
+    if (app && typeof app.ReadClipboardFiles === 'function') {
+      try {
+        const res = await app.ReadClipboardFiles({});
+        const paths = (res && res.paths) || [];
+        dbg(`剪贴板文件数=${paths.length} ${paths.join(',')}`);
+        if (paths.length) {
+          await this.uploadFilesToRemote(paths);
+          return;
+        }
+      } catch (err) {
+        dbg('读剪贴板异常: ' + (err && err.message ? err.message : err));
+        /* 读不到就按文字粘贴 */
+      }
+    } else {
+      dbg('ReadClipboardFiles 方法不存在');
     }
+    // 没有文件就按文字粘贴
+    dbg('走文字粘贴分支');
+    await this.pasteClipboard();
+  }
 
     /*
      * 从剪贴板读文件列表。
@@ -1730,9 +2020,33 @@ export class TerminalSession {
      * 这一步不能省：剪贴板里的文件在浏览器沙箱里拿不到本地路径，
      * 必须通过原生文件框才能读到真实文件。
      */
-    async uploadFilesToRemote() {
-      const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
-      if (!app || typeof app.PickFiles !== 'function') {
+  /*
+   * 把本地文件上传到远端 /tmp。
+   *
+   * paths 由调用方给：smartPaste 从剪贴板 CF_HDROP 读到的，
+   * 或者菜单里手动弹框选的。不传就自己弹框。
+   */
+  async uploadFilesToRemote(paths) {
+    const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
+    const dbg = (msg) => {
+      try {
+        if (app && typeof app.LogFrontend === 'function') {
+          app.LogFrontend({ level: 'info', message: '[上传] ' + msg }).catch(() => {});
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    if (!app || typeof app.UploadToPane !== 'function') {
+      this._notify('文件上传不可用（后端未就绪）');
+      return;
+    }
+
+    let list = Array.isArray(paths) ? paths.filter(Boolean) : [];
+    dbg(`待上传 ${list.length} 个文件, paneId=${this.paneId || '(空)'}`);
+    if (!list.length) {
+      // 没给路径就弹框让用户选
+      if (typeof app.PickFiles !== 'function') {
         this._notify('文件上传不可用（后端未就绪）');
         return;
       }
@@ -1743,22 +2057,26 @@ export class TerminalSession {
         this._notify('打开文件选择框失败：' + (err && err.message ? err.message : err));
         return;
       }
-      const paths = (picked && picked.paths) || [];
-      if (!paths.length) return; // 用户取消
+      list = (picked && picked.paths) || [];
+      if (!list.length) return; // 用户取消
+    }
 
-      if (!this.paneId) {
-        this._notify('请先连接会话');
-        return;
-      }
+    if (!this.paneId) {
+      dbg('paneId 为空，中止上传');
+      this._notify('请先连接会话');
+      return;
+    }
 
-      this._notify(`正在上传 ${paths.length} 个文件…`);
-      let res;
-      try {
-        res = await app.UploadToPane({ paneId: this.paneId, localPaths: paths, remoteDir: '/tmp' });
-      } catch (err) {
-        this._notify('上传失败：' + (err && err.message ? err.message : err));
-        return;
-      }
+    this._notify(`正在上传 ${list.length} 个文件…`);
+    let res;
+    try {
+      res = await app.UploadToPane({ paneId: this.paneId, localPaths: list, remoteDir: '/tmp' });
+      dbg('UploadToPane 返回: ' + JSON.stringify(res));
+    } catch (err) {
+      dbg('UploadToPane 异常: ' + (err && err.message ? err.message : err));
+      this._notify('上传失败：' + (err && err.message ? err.message : err));
+      return;
+    }
 
       const uploaded = (res && res.uploaded) || [];
       const ok = uploaded.filter((x) => x.ok);
