@@ -6,8 +6,7 @@ import Icon from './Icon.jsx';
 const TIPS = [
   [['Ctrl', 'N'], '新建会话'],
   [['Alt', 'Q'], '快速连接'],
-  [['Ctrl', 'K'], 'Agent 状态'],
-  [['Ctrl', 'V'], '粘贴（文件自动上传到 /tmp）'],
+  [['Ctrl', 'V'], '粘贴'],
   [['Alt', '1-9'], '切换窗格'],
   [['Ctrl', 'Tab'], '切换标签页'],
   [['Ctrl', 'Shift', 'D'], '左右分屏'],

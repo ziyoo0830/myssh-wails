@@ -556,6 +556,9 @@ func parseFolder(raw json.RawMessage) (Folder, bool) {
 // Parse 把 sessions.json 的原始字节解析成 Data。
 // 只要顶层是 JSON 对象就不返回错误：坏掉的文件夹/会话会被逐条跳过。
 func Parse(raw []byte) (Data, error) {
+	// 同样剥掉 UTF-8 BOM：用记事本/PowerShell 保存过的文件会带它，
+	// 直接交给 encoding/json 会报 "invalid character 'ï'"。
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return Data{}, fmt.Errorf("sessions.json 解析失败: %w", err)

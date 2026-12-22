@@ -42,6 +42,30 @@ export function installErrorReporting() {
   });
 
   report('info', `前端已启动（${navigator.userAgent}）`, '');
+
+  /*
+   * 主题诊断：启动 3 秒后把实际生效的 data-theme 和设置里的值一起记下来。
+   * 排查"设置选了 TUI 但界面没变"这类问题时，这条日志能直接给出答案。
+   */
+  setTimeout(() => {
+    try {
+      const html = document.documentElement;
+      let stored = {};
+      try {
+        stored = JSON.parse(localStorage.getItem('myssh.settings') || '{}');
+      } catch {}
+      report(
+        'info',
+        `主题诊断: data-theme=${html.getAttribute('data-theme')} ` +
+          `data-performance=${html.getAttribute('data-performance')} ` +
+          `localStorage.theme=${stored.theme} ` +
+          `html.class=${html.className || '-'}`,
+        ''
+      );
+    } catch (e) {
+      report('error', '主题诊断失败: ' + e.message, '');
+    }
+  }, 3000);
 }
 
 /**

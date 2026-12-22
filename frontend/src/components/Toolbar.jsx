@@ -1,5 +1,5 @@
 import React from 'react';
-import { activePane, closePane, getTerminal, setFilter, setSidePanel, splitPane, useApp } from '../store.js';
+import { activePane, closePane, getTerminal, setFilter, splitPane, useApp } from '../store.js';
 import { runAction } from '../lib/menu-actions.js';
 import Icon from './Icon.jsx';
 
@@ -55,9 +55,6 @@ export default function Toolbar() {
         pane && closePane(pane.id)
       )}
       <div className="tb-sep" />
-      {button('agent-center', 'agent', '代理', '代理中心：远程监控 AI 代理', undefined, () =>
-        setSidePanel('agents')
-      )}
       {button('log', 'log', '日志', '开始 / 停止会话日志 (Ctrl+Shift+L)', canLog)}
       <div className="tb-sep" />
       {button('properties', 'settings', '属性', '会话属性', canProperties, () =>

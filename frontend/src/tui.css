@@ -383,3 +383,101 @@ html[data-theme='tui'] #welcome .welcome-session {
 html[data-theme='tui'] #welcome .welcome-session:hover {
   border-color: var(--accent);
 }
+
+/*
+ * 欢迎页在 TUI 下的收尾统一。
+ *
+ * 上面的规则只改了底色和卡片边框，但 logo、标题、按钮还带着
+ * 原主题的蓝色（#2a6fbf / #1c2b3a）和浅灰描边，放在黑底上很扎眼。
+ * 这里把它们全部换成终端的绿字 + 深色描边，做到和连上之后的界面一致。
+ */
+html[data-theme='tui'] .welcome-logo,
+html[data-theme='tui'] .welcome-logo svg {
+  color: var(--accent);
+}
+
+html[data-theme='tui'] .welcome-card h1 {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+html[data-theme='tui'] .welcome-card p {
+  color: var(--text-2);
+}
+
+/* 按钮：方角 + 深底 + 绿边，不用圆角和阴影 */
+html[data-theme='tui'] .welcome-actions .btn {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html[data-theme='tui'] .welcome-actions .btn.primary {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 快捷键提示区 */
+html[data-theme='tui'] .welcome-tips,
+html[data-theme='tui'] .welcome-tips-list {
+  color: var(--text-2);
+}
+
+html[data-theme='tui'] .welcome-tips-title {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+html[data-theme='tui'] .welcome-tips kbd,
+html[data-theme='tui'] .tip-keys {
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  border-bottom-width: 1px;
+  border-radius: 0;
+  color: var(--text);
+  box-shadow: none;
+}
+
+html[data-theme='tui'] .tip-plus {
+  color: var(--text-3);
+}
+
+/* 已保存会话列表 */
+html[data-theme='tui'] .welcome-sessions {
+  border-color: var(--border);
+}
+
+html[data-theme='tui'] .welcome-session {
+  background: var(--panel-solid);
+  border-radius: 0;
+}
+
+html[data-theme='tui'] .welcome-session .ws-name {
+  color: var(--text);
+}
+
+html[data-theme='tui'] .welcome-session .ws-host {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+}
+
+html[data-theme='tui'] .welcome-session .ws-icon {
+  color: var(--accent);
+}
+
+html[data-theme='tui'] .welcome-session-empty {
+  color: var(--text-3);
+}
+
+html[data-theme='tui'] .welcome-more {
+  color: var(--text-2);
+  border-radius: 0;
+}
+
+html[data-theme='tui'] .welcome-more:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}

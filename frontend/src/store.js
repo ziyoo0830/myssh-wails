@@ -144,7 +144,16 @@ let state = {
   panelWidth: loadSettings().panelWidth || 260,
 };
 
-applyTheme();
+/*
+ * 模块加载时先按 localStorage 里的设置应用一次主题。
+ *
+ * 必须显式传 theme —— 不传的话 resolveTheme(undefined) 会落到
+ * prefers-color-scheme 分支，永远得不到 tui/crt 这类完整皮肤，
+ * 表现就是"设置里选了 TUI，首页却还是浅色"。
+ * 真正的设置稍后由 loadSettingsFromBackend() 拉回来后再次应用。
+ */
+applyTheme(state.settings.theme);
+applyPerformanceMode(state.settings.performanceMode !== false);
 
 export function getState() {
   return state;
@@ -342,9 +351,36 @@ export function setSidePanel(panel) {
  * 后端是权威来源：拉到就用，拉不到就沿用 localStorage 的旧值。
  */
 async function loadSettingsFromBackend() {
+  /*
+   * Wails 的 window.go 是异步注入的：页面刚加载时可能还不存在。
+   * 之前只试一次，失败就静默跳过，导致主题永远停在默认值。
+   * 这里最多重试 20 次（每次 150ms，总共约 3 秒）。
+   */
+  let res = null;
+  for (let i = 0; i < 20; i++) {
+    if (typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App) {
+      try {
+        const r = await fetch('/api/settings');
+        if (r.ok) {
+          res = r;
+          break;
+        }
+      } catch {
+        /* 后端还没起来，下一轮再试 */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  if (!res) {
+    /*
+     * 一直拿不到后端设置：至少把 localStorage 里的主题应用上，
+     * 否则用户选了 TUI 却看到浅色界面。
+     */
+    applyTheme(state.settings.theme);
+    applyPerformanceMode(state.settings.performanceMode !== false);
+    return;
+  }
   try {
-    const res = await fetch('/api/settings');
-    if (!res.ok) return;
     const remote = await res.json();
     if (!remote || typeof remote !== 'object') return;
     /*
@@ -352,12 +388,21 @@ async function loadSettingsFromBackend() {
      * scheme 例外：前端固定用 session.colorScheme 决定终端配色，
      * 所以这里同样保留 traditional（和 loadSettings 的处理一致）。
      */
-    const merged = { ...state.settings, ...remote };
-    if (!THEMES.includes(merged.theme)) merged.theme = state.settings.theme;
-    merged.scheme = 'traditional';
-    state = { ...state, settings: merged };
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
-    emit();
+      const merged = { ...state.settings, ...remote };
+      if (!THEMES.includes(merged.theme)) merged.theme = state.settings.theme;
+      merged.scheme = 'traditional';
+      state = { ...state, settings: merged };
+      /*
+       * 立刻应用主题。
+       *
+       * 模块加载时 applyTheme() 用的是默认 'system'，
+       * 从后端读到真实设置（比如 tui）后必须重新应用一次，
+       * 否则欢迎页会一直停在默认外观上。
+       */
+      applyTheme(merged.theme);
+      applyPerformanceMode(merged.performanceMode !== false);
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+      emit();
   } catch {
     /* 后端不可用：沿用 localStorage，不打扰用户 */
   }

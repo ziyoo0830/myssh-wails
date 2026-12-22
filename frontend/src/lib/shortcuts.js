@@ -4,8 +4,6 @@ import {
   getTerminal,
   activateTab,
   activatePane,
-  closeDialog,
-  openDialog,
   paneOrder,
   toggleMenuCollapsed,
 } from '../store.js';
@@ -63,23 +61,6 @@ export function handleShortcut(event) {
 
   const ctrl = event.ctrlKey || event.metaKey;
 
-  if (ctrl && !event.altKey && event.code === 'KeyK') {
-    event.preventDefault();
-    /*
-     * Ctrl+K 只负责 agent 状态：没有已连接的会话时什么都不做
-     * （命令面板已经移除，未连接时按 Ctrl+K 不应该弹出任何东西）。
-     */
-    const tab = getState().tabs.find((t) => t.id === getState().activeTabId);
-    const pane = tab && tab.panes.find((p) => p.id === tab.activePaneId);
-    if (pane && pane.session && pane.status === 'connected') {
-      /* 已经开着就先关掉，免得连按几次叠出一堆面板 */
-      for (const dialog of getState().dialogs.filter((item) => item.type === 'agents')) {
-        closeDialog(dialog.id, true);
-      }
-      openDialog('agents', { focus: focusOf(pane) });
-    }
-    return;
-  }
   if (ctrl && event.shiftKey && event.code === 'KeyM') {
     event.preventDefault();
     toggleMenuCollapsed();

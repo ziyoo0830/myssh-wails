@@ -220,6 +220,15 @@ func (s Settings) Normalize() Settings {
 // 传入空内容时返回默认设置；语法错误会返回错误，由调用方决定是否兜底。
 func ParseSettings(raw []byte) (Settings, error) {
 	s := DefaultSettings()
+	/*
+	 * 先剥掉 UTF-8 BOM。
+	 *
+	 * 用记事本或 PowerShell 的 Set-Content 保存过 JSON 的话，
+	 * 文件开头会带 EF BB BF，encoding/json 会直接报
+	 * "invalid character 'ï'"。用户看不出任何异常，只觉得
+	 * "设置改了但界面没变" —— 实际上整个文件被当成损坏而回退默认值。
+	 */
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return s, nil

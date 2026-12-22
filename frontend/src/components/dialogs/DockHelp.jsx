@@ -27,14 +27,6 @@ const SECTIONS = [
     ],
   },
   {
-    title: 'Hermes 工作区',
-    lines: [
-      '按 Ctrl+K 直接打开「Agent 状态」，可以看到远端 hermes / agent2 / agent3… 的状态。',
-      '点「前台」会在当前标签页右侧开一个新窗格，自动 tmux attach 到对应会话。',
-      'agent 跑在 tmux 里，关掉客户端或断开 SSH 都不会中断，下次接入还在原处。',
-    ],
-  },
-  {
     title: '界面与状态栏',
     lines: [
       '状态栏默认不显示：在「偏好设置」里打开。',

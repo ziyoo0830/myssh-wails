@@ -105,16 +105,6 @@ export default function TerminalPane({ tab, pane, active }) {
     session.connect();
 
     const raf = requestAnimationFrame(() => {
-      // 诊断：确认 rAF 真的跑了，以及 fit 前的状态
-      try {
-        const app = window.go && window.go.main && window.go.main.App;
-        if (app && typeof app.LogFrontend === 'function') {
-          app.LogFrontend({
-            level: 'info',
-            message: `rAF 触发 fit，host=${host.offsetWidth}x${host.offsetHeight}`,
-          }).catch(() => {});
-        }
-      } catch {}
       session.fit();
       if (activeRef.current) session.focus();
     });

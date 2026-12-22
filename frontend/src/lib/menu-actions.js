@@ -296,9 +296,6 @@ export function runAction(action) {
       else if (pane) toast('终端尚未就绪，请稍后再试');
       else toast('请先连接一个会话');
       break;
-    case 'agent-center':
-      setSidePanel('agents');
-      break;
     case 'properties':
       showProperties();
       break;
