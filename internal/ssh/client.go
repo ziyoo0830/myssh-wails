@@ -224,7 +224,7 @@ type HostKeyMismatchError struct {
 // Error 实现 error，文案与 Electron 版 verifyHostKey 完全一致。
 func (e *HostKeyMismatchError) Error() string {
 	return fmt.Sprintf(
-		"主机密钥已变更（%s），新指纹 %s。若确认服务器已更换密钥，请勾选“接受新的主机密钥”后重试。",
+		"主机密钥已变更（%s），新指纹 %s。若确认服务器已更换密钥，请勾选 \"接受新的主机密钥\" 后重试。",
 		e.ID, e.Fingerprint,
 	)
 }

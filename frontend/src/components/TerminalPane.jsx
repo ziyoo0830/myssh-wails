@@ -359,8 +359,8 @@ export default function TerminalPane({ tab, pane, active }) {
             const ok = await confirmDialog({
               title: '关闭窗格',
               message: live
-                ? `“${hostLabel}” 正在使用中，关闭会断开这个 SSH 会话。\n确定关闭吗？`
-                : `确定关闭窗格 “${hostLabel}” 吗？`,
+                ? `"${hostLabel}" 正在使用中，关闭会断开这个 SSH 会话。\n确定关闭吗？`
+                : `确定关闭窗格 "${hostLabel}" 吗？`,
               danger: true,
               okLabel: '关闭',
               /*

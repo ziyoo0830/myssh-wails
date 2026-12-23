@@ -59,6 +59,21 @@ export function handleShortcut(event) {
     return;
   }
 
+  /*
+   * Alt+F1：使用说明。
+   *
+   * 为什么不用裸 F1：F1 在很多终端程序里是"帮助"的默认键，
+   * 会被 xterm 发给远端程序（比如 vim 的 :help、htop 的帮助页）。
+   * 加 Alt 前缀就不会和远端程序的按键冲突。
+   */
+  if (event.altKey && event.key === 'F1') {
+    event.preventDefault();
+    // 拦住：否则 xterm 会把 Alt+F1 转成 ESC 序列发给远端
+    event.stopPropagation();
+    runAction('help');
+    return;
+  }
+
   const ctrl = event.ctrlKey || event.metaKey;
 
   if (ctrl && event.shiftKey && event.code === 'KeyM') {

@@ -279,7 +279,7 @@ export function runAction(action) {
     case 'known-hosts':
         openDialog('known-hosts');
         break;
-      case 'snippets': {
+    case 'snippets': {
         /*
          * 把当前窗格 id 传给对话框：
          * 片段要"发到某个会话"，没有目标就执行不了。
@@ -289,6 +289,9 @@ export function runAction(action) {
         openDialog('snippets', { paneId: term && term.paneId ? term.paneId : null });
         break;
       }
+      case 'help':
+        openDialog('help');
+        break;
       case 'shortcuts':
         openDialog('shortcuts');
         break;

@@ -330,7 +330,7 @@ export default function PropertiesDialog({ dialog }) {
           />
           <label htmlFor={`ps-log-${dialog.id}`}>连接时自动开始记录会话日志</label>
         </div>
-        <div className="form-hint">日志保存在应用目录的 data/logs 下，文件名为“主机_端口_时间.log”。</div>
+        <div className="form-hint">日志保存在应用目录的 data/logs 下，文件名为"主机_端口_时间.log"。</div>
 
         {error ? (
           <div className="form-hint error-hint" role="alert">

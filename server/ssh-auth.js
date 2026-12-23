@@ -76,6 +76,6 @@ export function verifyHostKey({ host, port, key, acceptNewHostKey = false, onEve
   return {
     ok: false,
     fingerprint,
-    error: `主机密钥已变更（${id}），新指纹 ${fingerprint}。若确认服务器已更换密钥，请勾选“接受新的主机密钥”后重试。`,
+    error: `主机密钥已变更（${id}），新指纹 ${fingerprint}。若确认服务器已更换密钥，请勾选"接受新的主机密钥"后重试。`,
   };
 }
