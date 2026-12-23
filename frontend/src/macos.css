@@ -1035,6 +1035,35 @@ html[data-theme='dark'] {
   gap: 2px;
 }
 
+/*
+ * 会话搜索框。
+ *
+ * 放在列表上方、和标题同一栏，视觉上属于这个区块。
+ * 用 search 类型是为了拿到浏览器自带的清除按钮
+ * （Windows 上表现为输入框右侧的 ×），用户不用手动删干净。
+ */
+.welcome-session-search {
+  width: 100%;
+  height: 26px;
+  margin: 6px 0 4px;
+  padding: 0 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  background: var(--control-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font);
+}
+
+.welcome-session-search::placeholder {
+  color: var(--text-3);
+}
+
+.welcome-session-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .welcome-session-row .welcome-session {
   flex: 1 1 auto;
   min-width: 0;

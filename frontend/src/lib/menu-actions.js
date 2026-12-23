@@ -277,11 +277,21 @@ export function runAction(action) {
       cycleTab(-1);
       break;
     case 'known-hosts':
-      openDialog('known-hosts');
-      break;
-    case 'shortcuts':
-      openDialog('shortcuts');
-      break;
+        openDialog('known-hosts');
+        break;
+      case 'snippets': {
+        /*
+         * 把当前窗格 id 传给对话框：
+         * 片段要"发到某个会话"，没有目标就执行不了。
+         * 传 null 时对话框会提示"请先连接会话"。
+         */
+        const term = getTerminal();
+        openDialog('snippets', { paneId: term && term.paneId ? term.paneId : null });
+        break;
+      }
+      case 'shortcuts':
+        openDialog('shortcuts');
+        break;
     case 'dock-help':
       openDialog('dock-help');
       break;

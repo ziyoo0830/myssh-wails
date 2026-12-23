@@ -6,6 +6,7 @@ import { CanvasAddon } from '@xterm/addon-canvas';
 import { themeOf } from './themes.js';
 import {
   getState,
+  getTerminal,
   updateTab,
   toast,
   confirm as confirmDialog,
@@ -365,6 +366,25 @@ export class TerminalSession {
        *   `echo rz`、`grep sz` 这类普通命令。
        */
       if (this._trackInputLine(data)) return;
+
+      /*
+       * 命令广播：如果当前窗格在广播目标里，把这段输入
+       * 也发给其它被选中的窗格。
+       *
+       * 为什么要排除自己：this.send 已经发出去了，
+       * 再遍历一遍会把同一段输入发两次，屏幕上就出现
+       * "llss" 这种重复字符。
+       */
+      const targets = getState().broadcastTargets;
+      if (targets && targets.size && targets.has(this.paneId)) {
+        for (const paneId of targets) {
+          if (paneId === this.paneId) continue;
+          const peer = getTerminal(paneId);
+          if (peer && !peer.disposed && typeof peer.sendInput === 'function') {
+            peer.sendInput(data);
+          }
+        }
+      }
 
       if (this.ws && this.ws.readyState === 1) this.send({ type: 'input', data });
     });
@@ -1929,6 +1949,20 @@ export class TerminalSession {
 
   sendRaw(octets) {
     this.send({ type: 'input-b64', b64: this.bytesToBase64(octets) });
+  }
+
+  /*
+   * 供命令广播调用：把一段输入直接发给这个窗格。
+   *
+   * 和 onData 里的发送逻辑分开，是因为广播是"别的窗格帮我发"，
+   * 不能触发本窗格的 ZMODEM 行跟踪（_trackInputLine）——
+   * 那个状态属于用户在本窗格的真实键入，不该被广播内容污染。
+   */
+  sendInput(data) {
+    if (this.disposed || this.zsession) return;
+    if (this.ws && this.ws.readyState === 1) {
+      this.send({ type: 'input', data });
+    }
   }
 
   /**

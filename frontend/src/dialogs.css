@@ -1078,3 +1078,229 @@
     animation: none;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* 命令片段（Quick Commands）                                           */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 两栏布局：左侧分组，右侧列表。
+ * 编辑器浮在列表上方（absolute），不占额外空间 ——
+ * 这样用户能一边看着列表一边改内容。
+ */
+.snippets {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  min-height: 380px;
+  max-height: 60vh;
+}
+
+.snippets-side {
+  flex: 0 0 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.snippets-filter {
+  height: 28px;
+  margin-bottom: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--control-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font);
+}
+
+.snippets-folder {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-family: var(--font);
+  text-align: left;
+  cursor: default;
+}
+
+.snippets-folder:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+.snippets-folder.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.snippets-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.snippets-empty {
+  padding: 32px 16px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.8;
+  text-align: center;
+}
+
+.snippets-empty code {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--control-bg);
+  color: var(--accent);
+  font-family: var(--font-mono);
+}
+
+.snippets-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.snippets-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.snippets-item {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font);
+  text-align: left;
+  cursor: default;
+}
+
+.snippets-item:hover {
+  background: var(--panel-hover);
+}
+
+.snippets-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.snippets-name {
+  flex: 0 0 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.snippets-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.snippets-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--control-bg);
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.snippets-ops {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+
+.snippets-list li:hover .snippets-ops {
+  opacity: 1;
+}
+
+.btn.small {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+/* 编辑器：浮层，盖在列表上方 */
+.snippets-editor {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-lg);
+  overflow-y: auto;
+}
+
+.snippets-editor-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.snippets-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.snippets-editor input[type='text'],
+.snippets-editor textarea {
+  padding: 6px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--control-bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.snippets-check {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px !important;
+}
+
+.snippets-editor-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+}

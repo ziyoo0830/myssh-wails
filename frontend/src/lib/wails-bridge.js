@@ -60,6 +60,11 @@ const ROUTES = {
     'POST /api/zmodem/detect': (p) => app().DetectLrzsz(p),
     'POST /api/zmodem/download': (p) => app().DownloadFileFromPane(p),
     'POST /api/zmodem/ls': (p) => app().ListRemoteFiles(p),
+    /* ---------- 命令片段 ---------- */
+    'GET /api/snippets': () => app().ListSnippets(),
+    'POST /api/snippets': (p) => app().SaveSnippet(p),
+    'DELETE /api/snippets': (p) => app().DeleteSnippet(p),
+    'POST /api/snippets/run': (p) => app().RunSnippet(p),
   };
 
 /** 把 URL + 查询参数 + 请求体解析成 payload */

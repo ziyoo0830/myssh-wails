@@ -18,6 +18,7 @@ const AboutDialog = lazyDialog(() => import('./dialogs/About.jsx'));
 const ShortcutsDialog = lazyDialog(() => import('./dialogs/Shortcuts.jsx'));
 const SettingsDialog = lazyDialog(() => import('./dialogs/Settings.jsx'));
 const DockHelpDialog = lazyDialog(() => import('./dialogs/DockHelp.jsx'));
+const SnippetsDialog = lazyDialog(() => import('./dialogs/Snippets.jsx'));
 
 /*
  * DialogHost renders the dialog stack held in `state.dialogs`.
@@ -67,9 +68,12 @@ export default function DialogHost() {
       case 'dock-help':
         items.push(<DockHelpDialog key={dialog.id} dialog={dialog} />);
         break;
-      case 'settings':
-        items.push(<SettingsDialog key={dialog.id} dialog={dialog} />);
-        break;
+        case 'settings':
+          items.push(<SettingsDialog key={dialog.id} dialog={dialog} />);
+          break;
+        case 'snippets':
+          items.push(<SnippetsDialog key={dialog.id} dialog={dialog} />);
+          break;
       default:
         // Unknown / non-dialog types are ignored.
         break;

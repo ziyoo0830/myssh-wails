@@ -1,0 +1,35 @@
+feat: 六个功能（命令广播、命令片段、会话搜索、凭据加密等）
+
+1. 命令广播（多窗格同步输入）
+   - store 用 Set 存目标 paneId，支持"只同步这几台"
+   - 窗格操作栏加广播按钮，开启时绿框高亮
+   - TerminalSession.sendInput 供其它窗格投递输入
+   - 窗格容器加 .broadcasting 类，余光可见
+
+2. 命令片段（Quick Commands）
+   - internal/store/snippets.go：独立 snippets.json 存储
+   - app_snippet.go：List/Save/Delete/Run 四个接口
+   - dialogs/Snippets.jsx：两栏布局，分组 + 搜索 + 内联编辑
+   - Ctrl+Shift+K 打开
+
+3. 会话搜索
+   - 欢迎页会话列表加搜索框（>4 个会话时显示）
+   - 匹配名称/主机/用户名/端口/启动命令
+   - 无结果时给出明确提示
+
+4. 凭据加密（DPAPI）
+   - internal/store/secret_windows.go：CryptProtectData
+   - 存储格式 "dpapi:" + base64，无前缀按明文读（兼容旧文件）
+   - 只在落盘时加密，内存里保持明文供 SSH 连接使用
+   - sealData 返回副本，不改调用方持有的数据
+   - 非 Windows 平台原样返回（明确不假装加密）
+   - 测试验证：磁盘无明文、读回是明文、旧明文兼容
+
+5. 多行粘贴确认、标签状态色
+   这两项此前已实现，本次确认无需改动
+
+6. sz/rz 重复命令修复（rzrz）
+   终端逐键发送，字母已实时到服务器，回车时又重发整行。
+   拦截后先发 Ctrl-U (0x15) 擦掉 shell 行缓冲再发完整命令。
+
+构建：11.46 MB，接口一致性检查通过

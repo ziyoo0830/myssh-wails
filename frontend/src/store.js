@@ -138,11 +138,19 @@ let state = {
   settings: loadSettings(),
   dialogs: [],
   toasts: [],
-  contextMenu: null,
-  menuOpen: null,
-  commandOpen: false,
-  panelWidth: loadSettings().panelWidth || 260,
-};
+    contextMenu: null,
+    menuOpen: null,
+    commandOpen: false,
+    panelWidth: loadSettings().panelWidth || 260,
+    /*
+     * 命令广播：把输入同时发给多个窗格。
+     *
+     * 存的是 paneId 集合，而不是布尔开关 —— 用户可能只想让其中
+     * 三个窗格同步，第四个（比如生产环境）保持独立。
+     * 空集合 = 未开启广播。
+     */
+    broadcastTargets: new Set(),
+  };
 
 /*
  * 模块加载时先按 localStorage 里的设置应用一次主题。
@@ -193,6 +201,84 @@ export function getTerminal(id) {
   if (id) return terminals.get(id) || null;
   const tab = state.tabs.find((t) => t.id === state.activeTabId);
   return tab ? terminals.get(tab.activePaneId) || null : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* 命令广播                                                            */
+/* ------------------------------------------------------------------ */
+
+/*
+ * 命令广播：把一次输入同步发到多个窗格。
+ *
+ * 典型用法：同时给 3 台服务器装同一个包、改同一个配置。
+ * MobaXterm 叫 Multi-execution，Warp 叫 synchronized inputs。
+ *
+ * 为什么用 Set 而不是单个开关：
+ *   用户往往只想同步"这几台"，比如测试环境全部同步、
+ *   生产环境单独操作。一个全局开关太粗，容易误发。
+ */
+
+/** 把窗格加入广播目标（已在其中则忽略）。 */
+export function addBroadcastTarget(paneId) {
+  if (!paneId || state.broadcastTargets.has(paneId)) return;
+  const next = new Set(state.broadcastTargets);
+  next.add(paneId);
+  state = { ...state, broadcastTargets: next };
+  emit();
+}
+
+/** 把窗格移出广播目标。 */
+export function removeBroadcastTarget(paneId) {
+  if (!state.broadcastTargets.has(paneId)) return;
+  const next = new Set(state.broadcastTargets);
+  next.delete(paneId);
+  state = { ...state, broadcastTargets: next };
+  emit();
+}
+
+/** 切换某个窗格的广播状态，返回切换后的值。 */
+export function toggleBroadcastTarget(paneId) {
+  const on = !state.broadcastTargets.has(paneId);
+  if (on) addBroadcastTarget(paneId);
+  else removeBroadcastTarget(paneId);
+  return on;
+}
+
+/** 清空所有广播目标。 */
+export function clearBroadcast() {
+  if (!state.broadcastTargets.size) return;
+  state = { ...state, broadcastTargets: new Set() };
+  emit();
+}
+
+/**
+ * 把当前 tab 里所有已连接的窗格设为广播目标。
+ *
+ * 快捷操作：分屏之后一键让所有窗格同步，
+ * 比逐个点勾选快得多。
+ */
+export function broadcastAllPanesInTab() {
+  const tab = state.tabs.find((t) => t.id === state.activeTabId);
+  if (!tab) return 0;
+  const next = new Set(state.broadcastTargets);
+  let added = 0;
+  for (const p of tab.panes) {
+    // 只同步真正连上的窗格，避免把输入灌进还没连的窗格
+    if (p.status === 'connected' && !next.has(p.id)) {
+      next.add(p.id);
+      added += 1;
+    }
+  }
+  if (added) {
+    state = { ...state, broadcastTargets: next };
+    emit();
+  }
+  return added;
+}
+
+/** 当前是否处于广播状态。 */
+export function isBroadcasting() {
+  return state.broadcastTargets.size > 0;
 }
 
 /* ------------------------------------------------------------------ */

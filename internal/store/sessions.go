@@ -465,10 +465,15 @@ func parseAuth(raw json.RawMessage) Auth {
 		return a
 	}
 	a.Method = strFromRaw(m["method"], "password")
-	a.Password = strFromRaw(m["password"], "")
+	/*
+	 * 读到的是磁盘上的存储形式，需要解密才能用。
+	 * DecryptSecret 对没有 dpapi: 前缀的旧明文原样返回，
+	 * 所以这里不需要判断"是老文件还是新文件"。
+	 */
+	a.Password = DecryptSecret(strFromRaw(m["password"], ""))
 	a.KeyPath = strFromRaw(m["keyPath"], "")
-	a.PrivateKey = strFromRaw(m["privateKey"], "")
-	a.Passphrase = strFromRaw(m["passphrase"], "")
+	a.PrivateKey = DecryptSecret(strFromRaw(m["privateKey"], ""))
+	a.Passphrase = DecryptSecret(strFromRaw(m["passphrase"], ""))
 	return normalizeAuth(a)
 }
 
@@ -621,10 +626,48 @@ func LoadSessions() Data {
 // SaveSessions 规范化并原子写入 sessions.json，返回真正落盘的数据。
 func SaveSessions(data Data) (Data, error) {
 	normalized := Normalize(data)
-	if err := WriteJSONAtomic(SessionsPath(), normalized); err != nil {
+	/*
+	 * 落盘前把敏感字段加密。
+	 *
+	 * 为什么在保存这一层做，而不是在 Auth 的 MarshalJSON 里：
+	 *   Auth 也会出现在 API 返回值里（前端要拿密码去连 SSH），
+	 *   如果序列化就加密，前端拿到的是密文，连不上服务器。
+	 *   只有在"写文件"这个出口加密，才能做到
+	 *   内存里明文、磁盘上密文。
+	 *
+	 * sealData 返回的是副本，不会改动调用方持有的 data。
+	 */
+	if err := WriteJSONAtomic(SessionsPath(), sealData(normalized)); err != nil {
 		return normalized, err
 	}
 	return normalized, nil
+}
+
+/*
+ * sealData 返回一份敏感字段已加密的副本，用于落盘。
+ *
+ * 必须返回副本：调用方（UpdateSessions 等）持有的 data 还要
+ * 继续在内存里用（比如立刻拿去连 SSH），不能被就地改掉。
+ *
+ * 加密范围：password / privateKey / passphrase。
+ * keyPath 是文件路径，不敏感，保持明文方便用户自己检查配置。
+ */
+func sealData(data Data) Data {
+	out := Data{
+		Version:  data.Version,
+		Folders:  data.Folders,
+		Sessions: make([]Session, len(data.Sessions)),
+	}
+	copy(out.Sessions, data.Sessions)
+
+	for i := range out.Sessions {
+		a := out.Sessions[i].Auth
+		a.Password = EncryptSecret(a.Password)
+		a.PrivateKey = EncryptSecret(a.PrivateKey)
+		a.Passphrase = EncryptSecret(a.Passphrase)
+		out.Sessions[i].Auth = a
+	}
+	return out
 }
 
 // sessionsMu 串行化「读—改—写」，避免两个窗口同时保存互相覆盖。

@@ -8,12 +8,13 @@ import {
   getTerminal,
   registerTerminal,
   showContextMenu,
-  splitPane,
-  toast,
-  unregisterTerminal,
-  useApp,
-  updatePane,
-} from '../store.js';
+    splitPane,
+    toast,
+    toggleBroadcastTarget,
+    unregisterTerminal,
+    useApp,
+    updatePane,
+  } from '../store.js';
 import Icon from './Icon.jsx';
 import { paneOrder } from '../store.js';
 import FindBar from './FindBar.jsx';
@@ -267,12 +268,14 @@ export default function TerminalPane({ tab, pane, active }) {
   }, [zmodemActive]);
   const sessionInfo = tab.session || {};
   const paneIdx = paneOrder(tab).indexOf(pane.id) + 1;
+  // 这个窗格是否在命令广播目标里（store 用 Set 存，O(1) 查询）
+  const isBroadcast = app.broadcastTargets ? app.broadcastTargets.has(pane.id) : false;
   const hostLabel = sessionInfo.username
     ? `${sessionInfo.username}@${sessionInfo.host}`
     : String(pane.name || '').replace(/\s+—.*$/, '');
   return (
     <div
-      className={`pane${active ? ' focused' : ''}`}
+      className={`pane${active ? ' focused' : ''}${isBroadcast ? ' broadcasting' : ''}`}
       data-pane-id={pane.id}
       onMouseDown={() => {
         if (tab.activePaneId !== pane.id || getState().activeTabId !== tab.id) {
@@ -318,11 +321,32 @@ export default function TerminalPane({ tab, pane, active }) {
         {tab.panes.length > 1 && paneIdx > 0 && (
           <span className="pane-idx" title={`Alt+${paneIdx} 切到这个窗格`}>{`⌥${paneIdx}`}</span>
         )}
-        <span className="pane-host" title={hostLabel}>
-          {hostLabel}
-        </span>
-        <span className="pane-action-sep" aria-hidden="true" />
-        <button
+          <span className="pane-host" title={hostLabel}>
+            {hostLabel}
+          </span>
+          <span className="pane-action-sep" aria-hidden="true" />
+          {/*
+           * 命令广播开关：开启后这个窗格的输入会同步发到其它被选中的窗格。
+           * 只在多窗格时显示 —— 单窗格没有"广播"的意义，按钮只会占地方。
+           */}
+          {tab.panes.length > 1 && (
+            <button
+              type="button"
+              className={`pane-action broadcast${isBroadcast ? ' on' : ''}`}
+              data-pane-action="broadcast"
+              title={isBroadcast ? '已开启命令广播（点击关闭）' : '命令广播：输入同步到其它窗格'}
+              aria-label="命令广播"
+              aria-pressed={isBroadcast}
+              onClick={(event) => {
+                event.stopPropagation();
+                const on = toggleBroadcastTarget(pane.id);
+                toast(on ? '已加入命令广播' : '已退出命令广播');
+              }}
+            >
+              <Icon name="sync" />
+            </button>
+          )}
+          <button
           type="button"
           className="pane-action close"
           data-pane-action="close"

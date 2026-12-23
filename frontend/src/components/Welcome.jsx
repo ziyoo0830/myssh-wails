@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { confirm, deleteSession, openDialog, openSession, quitApp, toast, useApp } from '../store.js';
 import Icon from './Icon.jsx';
 
@@ -22,7 +22,34 @@ const TIPS = [
 export default function Welcome({ onPick, onExit }) {
   const s = useApp();
   const sessions = (s.data && s.data.sessions) || [];
-  const shown = sessions;
+  /*
+   * 会话搜索。
+   *
+   * 会话多了以后（20+ 台机器很常见），在长列表里找一台很费劲。
+   * 这里加一个输入框，键入即过滤，匹配名称 / 主机 / 用户名 / 端口。
+   *
+   * 为什么匹配这么多字段：用户找机器时脑子里想的是
+   * "那台 192.168 的"、"root 那台"、"nginx 服务器"，
+   * 只匹配名称会漏掉大量场景。
+   */
+  const [query, setQuery] = useState('');
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter((x) => {
+      const hay = [
+        x.name,
+        x.host,
+        x.username,
+        String(x.port || ''),
+        x.startCommand,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [sessions, query]);
   return (
     <div id="welcome">
       <div className="welcome-card">
@@ -51,6 +78,20 @@ export default function Welcome({ onPick, onExit }) {
         {/* 打开软件就能直接点已保存的会话，不用先去左侧找 */}
         <div className="welcome-sessions">
           <div className="welcome-tips-title">已保存的会话</div>
+          {/*
+           * 会话超过 4 个才显示搜索框：少了没必要，多了才需要。
+           * 这样小规模用户看到的界面保持干净。
+           */}
+          {sessions.length > 4 && (
+            <input
+              className="welcome-session-search"
+              type="search"
+              placeholder={`搜索 ${sessions.length} 个会话…`}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="搜索已保存的会话"
+            />
+          )}
           {shown.length ? (
             <>
               <ul className="welcome-session-list">
@@ -105,7 +146,11 @@ export default function Welcome({ onPick, onExit }) {
               </ul>
             </>
           ) : (
-            <div className="welcome-session-empty">还没有保存的会话，点上面的「新建会话…」添加。</div>
+            <div className="welcome-session-empty">
+              {query.trim()
+                ? `没有匹配「${query.trim()}」的会话。`
+                : '还没有保存的会话，点上面的「新建会话…」添加。'}
+            </div>
           )}
         </div>
         <div className="welcome-tips">

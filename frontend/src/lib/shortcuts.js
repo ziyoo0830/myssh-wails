@@ -107,11 +107,21 @@ export function handleShortcut(event) {
     runAction('split-down');
     return;
   }
-  if (ctrl && !event.shiftKey && event.code === 'Comma') {
-    event.preventDefault();
-    runAction('settings');
-    return;
-  }
+    if (ctrl && !event.shiftKey && event.code === 'Comma') {
+      event.preventDefault();
+      runAction('settings');
+      return;
+    }
+    /*
+     * Ctrl+Shift+K：命令片段。
+     * 用 K 是因为 "Quick commands" / "命令库" 这类功能在多数终端里
+     * 都落在 K 上；加 Shift 是为了避开 xterm 自己可能用到的 Ctrl+K。
+     */
+    if (ctrl && event.shiftKey && event.code === 'KeyK') {
+      event.preventDefault();
+      runAction('snippets');
+      return;
+    }
   if (ctrl && !event.shiftKey && event.code === 'KeyW') {
     event.preventDefault();
     const s = getState();
