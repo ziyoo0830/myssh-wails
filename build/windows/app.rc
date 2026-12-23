@@ -1,3 +1,20 @@
 /* MySSH 应用图标 */
-/* 不用 #include（windres 找不到 MinGW 头文件），直接写资源类型数值 */
+/*
+ * 资源 ID 必须是 3，不能是 1。
+ *
+ * Wails 在创建窗口时执行：
+ *     winc.NewIconFromResource(GetAppInstance(), uint16(winc.AppIconID))
+ * 而 winc.AppIconID 硬编码为 3（源码注释写的是
+ * "resource compilation tool assigns app.ico ID of 3"）。
+ *
+ * 之前这里写的是 1，于是：
+ *   - 任务栏读的是 exe 内嵌图标（ID 1），显示正确
+ *   - Alt+Tab 读的是 Wails 设到窗口类上的图标（ID 3），
+ *     而 ID 3 不存在，回退到系统默认图标
+ * 两边不一致就是这么来的。
+ *
+ * 同时保留 ID 1：Windows 资源管理器"属性 → 图标"等场景
+ * 仍然按第一个 ICON 资源取值，多留一份不影响功能。
+ */
+3 ICON "icon.ico"
 1 ICON "icon.ico"

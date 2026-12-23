@@ -9,6 +9,7 @@ import {
   updateTab,
   toast,
   confirm as confirmDialog,
+  prompt as promptDialog,
   hideContextMenu,
 } from '../store.js';
 
@@ -349,6 +350,22 @@ export class TerminalSession {
 
     term.onData((data) => {
       if (this.zsession) return;
+
+      /*
+       * sz / rz 透明降级。
+       *
+       * 用户敲 sz/rz 时，先看服务器装没装 lrzsz：
+       *   装了   → 原样发出去，走 ZMODEM（SecureCRT 兼容路径）
+       *   没装   → 自己截下来，用 SSH 通道做等价操作
+       *
+       * 为什么要自己跟踪输入行：
+       *   onData 只给到单个按键，而判断命令需要整行。
+       *   这里维护一个 _lineBuf，回车时检查它。
+       *   只有"整行以 sz/rz 开头"才拦截，避免误伤
+       *   `echo rz`、`grep sz` 这类普通命令。
+       */
+      if (this._trackInputLine(data)) return;
+
       if (this.ws && this.ws.readyState === 1) this.send({ type: 'input', data });
     });
 
@@ -442,65 +459,40 @@ export class TerminalSession {
     let bytes = octets instanceof Uint8Array ? Array.from(octets) : Array.from(octets || []);
 
     /*
-     * 取消 ZMODEM 后远端 pty 会把我们发过去的 CAN/BS 序列原样回显，
-     * 屏幕上就是一串方块乱码（出现在提示符前面）。
+     * 和 Electron 版逐行一致（那边实测 sz/rz 正常）。
      *
-     * 过滤窗口从 1500ms 延长到 3000ms：实测回显经常在 1.5 秒之后才到，
-     * 窗口太短就漏过去了。
+     * sentry 会把「判断为非 ZMODEM」的字节交回这里。但有一个坑：
+     * zmodem.js 在解析出会话之前，会先把原始的 ZRQINIT/ZRINIT 头
+     * 交出来 —— 那个头本身就是 "**" + ZDLE 开头。如果直接写终端，
+     * 屏幕上就会闪一下 "**B0..."。
+     *
+     * 所以这里要扣住疑似帧头的字节，等 150ms：
+     *   - 期间 on_detect 触发 → discardZmodemHold 丢掉（它是协议数据）
+     *   - 没有触发 → releaseZmodemHold 吐出来（是普通文本）
+     *
+     * 注意这里用 Array 而不是 Uint8Array：Array 有 concat，
+     * Uint8Array 没有。之前用 Uint8Array 调 .concat 抛 TypeError，
+     * 被扣住的字节永久丢失，提示符就断成 "y3138@de"。
      */
     if (Date.now() < this._zmodemQuietUntil) {
       bytes = this.stripZmodemNoise(bytes);
+      if (!bytes.length) return;
     }
-    if (bytes.length) this.writeBytes(bytes);
-  }
 
-  /** 旧的复杂判断逻辑，已废弃但保留以防回退 */
-  zmodemToTerminalLegacy(octets) {
-    if (this.zmodemActive) return;
-    let bytes = octets instanceof Uint8Array ? Array.from(octets) : Array.from(octets || []);
-    if (Date.now() >= this._zmodemQuietUntil) {
-      if (bytes.length) this.writeBytes(bytes);
-      return;
-    }
-    bytes = this.stripZmodemNoise(bytes);
-    if (!bytes.length) return;
     const pending = this._zhold ? this._zhold.concat(bytes) : bytes;
-    /*
-     * 只在真的看到完整头时才扣数据。
-     * 静默期内出现的 "**"+ZDLE 是残留协议字节，必须挡掉。
-     */
-    const hasFullHeader = (list) => {
+    const looksLikeHeader = (list) => {
       for (let i = 0; i + 2 < list.length; i += 1) {
         if (list[i] === 42 && list[i + 1] === 42 && list[i + 2] === 24) return true;
       }
-      return false;
+      // 签名可能被切在两个包之间：尾部还是 "*" 或 "*\x18" 就先扣着
+      const last = list[list.length - 1];
+      const prev = list[list.length - 2];
+      return last === 42 || (last === 24 && prev === 42);
     };
-    if (hasFullHeader(pending)) {
+    if (looksLikeHeader(pending)) {
       this._zhold = pending;
       if (this._zholdTimer) clearTimeout(this._zholdTimer);
       this._zholdTimer = setTimeout(() => this.releaseZmodemHold(), 150);
-      return;
-    }
-    /*
-     * 块尾可能是被切开的头："**" 结尾，或者 "*"+ZDLE 结尾。
-     * 这时只扣住尾部那几个字节，前面正常内容立刻输出，
-     * 避免"整块延迟"造成的半截提示符。
-     */
-    const tailHold = (list) => {
-      const n = list.length;
-      if (n >= 2 && list[n - 2] === 42 && list[n - 1] === 42) return 2;
-      if (n >= 2 && list[n - 1] === 24 && list[n - 2] === 42) return 2;
-      return 0;
-    };
-    const holdN = tailHold(pending);
-    if (holdN > 0) {
-      const cut = pending.length - holdN;
-      const head = pending.slice(0, cut);
-      const tail = pending.slice(cut);
-      this._zhold = tail;
-      if (this._zholdTimer) clearTimeout(this._zholdTimer);
-      this._zholdTimer = setTimeout(() => this.releaseZmodemHold(), 150);
-      if (head.length) this.writeBytes(head);
       return;
     }
     this.releaseZmodemHold();
@@ -643,7 +635,6 @@ export class TerminalSession {
       this._rejectPending('与服务器的连接已关闭');
       if (this.disposed || this.manualClose) return;
       if (this.status !== 'disconnected' && this.status !== 'error') {
-        this.writeLine('\x1b[2m[与服务器的连接已关闭]\x1b[0m');
         this.setStatus('disconnected');
       }
       this.scheduleReconnect();
@@ -656,18 +647,262 @@ export class TerminalSession {
   }
 
   /**
-   * 只有「保活型」会话（带 startCommand，比如 tmux attach hermes）才自动重连：
-   * 普通 shell 断开后交给用户手动重连，避免后台反复建会话。
+   * 断线自动重连。
+   *
+   * 所有会话都自动重连（不再只限带 startCommand 的保活型会话）：
+   * 服务器重启、网络抖动、NAT 超时都会导致 SSH 断开，
+   * 让用户手动点重连太麻烦，而且很多人根本不知道该点哪里。
+   *
+   * 策略和后端 ReconnectPolicy 一致：最多 5 次，间隔 1/2/4/8/15 秒
+   * （指数退避，封顶 15 秒）。用指数退避是为了在服务器真的挂了时
+   * 不要疯狂重试把日志刷满。
    */
-  scheduleReconnect() {
-    if (!this.session.startCommand || this.disposed || this.manualClose) return;
-    if (this._reconnectAttempts >= 5) {
-      this.writeLine('\x1b[33m[自动重连失败，请手动重连]\x1b[0m');
+  /* ---------------- sz / rz 透明降级 ---------------- */
+
+  /*
+   * 跟踪用户正在输入的那一行，判断是不是 sz/rz 命令。
+   *
+   * 返回值：true 表示这一行已经被我们自己处理了，不要再发给服务器。
+   *
+   * 只处理最简单的形式：行首就是 sz 或 rz（前面允许空白）。
+   * 下面这些都不拦：
+   *   echo sz        （sz 不是命令，是参数）
+   *   grep sz file   （同上）
+   *   my_sz_tool     （不是 sz）
+   *   sudo sz file   （交给 sudo，它有自己的行为）
+   *
+   * 宁可漏拦也不要误拦：漏拦的结果是用户看到 command not found，
+   * 误拦的结果是用户的正常命令被吞掉，后者严重得多。
+   */
+  _trackInputLine(data) {
+    if (typeof data !== 'string' || !data) return false;
+
+    // 回车：检查整行
+    if (data.includes('\r') || data.includes('\n')) {
+      const line = this._lineBuf || '';
+      this._lineBuf = '';
+      return this._maybeHandleTransfer(line);
+    }
+
+    // 退格：删掉一个字符
+    if (data === '\x7f' || data === '\b') {
+      if (this._lineBuf) this._lineBuf = this._lineBuf.slice(0, -1);
+      return false;
+    }
+
+    // Ctrl+C / Ctrl+D / 方向键等控制序列：清空缓冲，不跟踪
+    if (data.length === 1 && data.charCodeAt(0) < 32) {
+      this._lineBuf = '';
+      return false;
+    }
+    if (data.startsWith('\x1b')) {
+      // 转义序列（方向键、Home/End 等）会移动光标，行内容不可信
+      this._lineBuf = '';
+      return false;
+    }
+
+    // 普通字符：追加到当前行
+    this._lineBuf = (this._lineBuf || '') + data;
+    return false;
+  }
+
+  /*
+   * 判断一行是不是 sz/rz，是的话自己处理掉。
+   *
+   * 返回 true 表示已接管，调用方不要把这行发给服务器。
+   */
+  _maybeHandleTransfer(rawLine) {
+    const line = String(rawLine || '').trim();
+    if (!line) return false;
+
+    const m = line.match(/^(sz|rz)(?:\s+(.*))?$/);
+    if (!m) return false;
+
+    const cmd = m[1];
+    const args = (m[2] || '').trim();
+
+    /*
+     * 异步检查服务器是否装了 lrzsz。
+     *
+     * 这里不能阻塞 onData（会卡住整个终端输入），
+     * 所以先接管、再异步判断，判断完决定走哪条路。
+     */
+    this._handleTransfer(cmd, args).catch((err) => {
+      this.writeLine('\x1b[1;31m[' + cmd + '] 处理失败：' + (err && err.message ? err.message : err) + '\x1b[0m');
+    });
+    return true;
+  }
+
+  /*
+   * 真正执行 sz/rz。
+   *
+   * 分支：
+   *   服务器装了 lrzsz → 把这行原样发回去，走 ZMODEM
+   *   没装            → 用 SSH 通道自己实现
+   */
+  async _handleTransfer(cmd, args) {
+    const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
+
+    // 缓存检测结果：一个会话只查一次，避免每次敲 sz 都有 200ms 延迟
+    let lrzsz = this._lrzszCache;
+    if (lrzsz === undefined) {
+      if (app && typeof app.DetectLrzsz === 'function' && this.paneId) {
+        try {
+          lrzsz = await app.DetectLrzsz({ paneId: this.paneId });
+        } catch {
+          lrzsz = null;
+        }
+      } else {
+        lrzsz = null;
+      }
+      this._lrzszCache = lrzsz;
+    }
+
+    const hasLrzsz = Boolean(lrzsz && lrzsz.installed);
+
+    /*
+     * 服务器装了：原样发出去，走原来的 ZMODEM 流程。
+     *
+     * 注意要把整行 + 回车一起发，因为我们在 onData 里
+     * 已经把这行拦下来了，服务器还没收到。
+     */
+    if (hasLrzsz) {
+      if (this.ws && this.ws.readyState === 1) {
+        /*
+         * 先发 Ctrl-U 擦掉 shell 行缓冲，再发完整命令。
+         *
+         * 为什么会重复：终端是逐键发送的，用户敲 sz/rz 时每个字母
+         * 都已经实时到服务器了；我们只在"回车那一刻"才拦截。
+         * 所以服务器那边已经把 "rz" 收进 readline 缓冲。
+         * 如果这时直接再发一遍 "rz\r"，服务器收到 "rzrz"，
+         * bash 报 "rzrz: 未找到命令" —— 就是之前那个 bug。
+         *
+         * Ctrl-U (0x15) 是 readline 的 unix-line-discard：清空当前行。
+         * 擦干净后再发，服务器看到的就是干净的一行。
+         */
+        this.send({ type: 'input', data: '\x15' });
+        this.send({ type: 'input', data: (cmd + (args ? ' ' + args : '')) + '\r' });
+      }
       return;
     }
+
+    // 没装：走降级通道
+    if (!app) {
+      this.writeLine('\x1b[1;31m[' + cmd + '] 服务器未安装 lrzsz，且本地功能不可用。\x1b[0m');
+      return;
+    }
+
+    if (cmd === 'sz') {
+      await this._fallbackDownload(args);
+    } else {
+      await this._fallbackUpload(args);
+    }
+  }
+
+  /*
+   * sz 的降级实现：从远端下载文件。
+   *
+   * 参数形式：
+   *   sz               → 弹框让用户输入路径
+   *   sz file.txt      → 直接下载这个文件
+   *   sz a.txt b.txt   → 依次下载多个
+   */
+  async _fallbackDownload(args) {
+    const app = window.go && window.go.main && window.go.main.App;
+    if (!app || typeof app.DownloadFileFromPane !== 'function') {
+      this.writeLine('\x1b[1;31m[sz] 下载功能不可用（后端未就绪）。\x1b[0m');
+      return;
+    }
+
+    let paths = args ? args.split(/\s+/).filter(Boolean) : [];
+
+    /*
+     * 没给参数：弹框让用户输入远端路径。
+     *
+     * 为什么不用文件浏览器：
+     *   prompt 更轻，而且用户通常知道要下载哪个文件。
+     *   要做目录浏览的话，后端已经提供了 ListRemoteFiles，
+     *   以后可以升级成图形选择器。
+     */
+    if (!paths.length) {
+      let input = null;
+      try {
+        input = await promptDialog({
+          title: '下载文件',
+          message: '服务器未安装 lrzsz，将使用内置下载。\n请输入要下载的远端文件路径：',
+          placeholder: '/path/to/file.txt',
+          okLabel: '下载',
+        });
+      } catch {
+        return;
+      }
+      if (!input || !String(input).trim()) {
+        this.writeLine('\x1b[2m[sz] 已取消\x1b[0m');
+        return;
+      }
+      paths = String(input).trim().split(/\s+/).filter(Boolean);
+    }
+
+    for (const remote of paths) {
+      this.writeLine('\x1b[36m[sz] 正在下载 ' + remote + ' ...\x1b[0m');
+      try {
+        const res = await app.DownloadFileFromPane({ paneId: this.paneId, path: remote });
+        if (res && res.ok) {
+          this.writeLine(
+            '\x1b[1;32m[sz] 已保存\x1b[0;32m ' + res.path + ' （' + res.bytes + ' 字节）\x1b[0m'
+          );
+        } else {
+          this.writeLine('\x1b[1;31m[sz] 下载失败\x1b[0m');
+        }
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        this.writeLine('\x1b[1;31m[sz] ' + msg + '\x1b[0m');
+      }
+    }
+  }
+
+  /*
+   * rz 的降级实现：上传文件到远端当前目录。
+   *
+   * 复用已有的 UploadToPane（Ctrl+V 走的就是这条路），
+   * 弹系统文件框选文件，然后走 SSH 的 cat > 通道。
+   */
+  async _fallbackUpload() {
+    this.writeLine('\x1b[36m[rz] 服务器未安装 lrzsz，将使用内置上传。\x1b[0m');
+    await this.uploadFilesToRemote();
+  }
+
+  scheduleReconnect() {
+    if (this.disposed || this.manualClose) return;
+
+    /*
+     * 用户主动断开（disconnect）时 manualClose 已经置 true，
+     * 上面那行会直接返回 —— 不会误重连。
+     */
+
+    if (this._reconnectAttempts >= 5) {
+      this.writeLine('');
+      this.writeLine('\x1b[1;31m[连接已断开] 自动重连 5 次均失败。\x1b[0m');
+      this.writeLine('\x1b[33m           请检查网络和服务器状态，然后右键窗格选择「重新连接」或按 Ctrl+Shift+R。\x1b[0m');
+      this.writeLine('');
+      return;
+    }
+
     const delay = Math.min(1000 * 2 ** this._reconnectAttempts, 15000);
     this._reconnectAttempts += 1;
-    this.writeLine(`\x1b[2m[连接断开，${Math.round(delay / 1000)} 秒后自动重连（第 ${this._reconnectAttempts} 次）]\x1b[0m`);
+    const sec = Math.round(delay / 1000);
+
+    /*
+     * 提示要足够醒目：用黄色而不是灰色。
+     * 之前的灰色 \x1b[2m 在深色终端里几乎看不见，
+     * 用户只会觉得"终端卡住了"而不知道在重连。
+     */
+    this.writeLine('');
+    this.writeLine(
+      `\x1b[1;33m[连接已断开]\x1b[0;33m 服务器无响应，${sec} 秒后自动重连` +
+        `（第 ${this._reconnectAttempts}/5 次）\x1b[0m`
+    );
+
     this._reconnectTimer = setTimeout(() => {
       if (this.disposed || this.manualClose) return;
       this.restart();
@@ -810,6 +1045,15 @@ export class TerminalSession {
       if (!this.connectedAt) this.connectedAt = Date.now();
       this.info = this.connectionInfo();
       this.setStatus('connected');
+      /*
+       * 如果是重连成功（attempts > 0），在终端里留一行绿色提示。
+       * 否则用户只看到屏幕上突然多出一堆输出，不知道发生了什么。
+       */
+      if (this._reconnectAttempts > 0) {
+        this.writeLine(
+          `\x1b[1;32m[已重新连接]\x1b[0;32m 第 ${this._reconnectAttempts} 次尝试成功。\x1b[0m`
+        );
+      }
       this._reconnectAttempts = 0;
       this.sendStartCommand();
       this.sendTuiPrompt();
@@ -924,80 +1168,39 @@ export class TerminalSession {
     }
 
     /*
-     * 取消 ZMODEM 后的静默期：过滤远端回显的协议噪音。
+     * ZMODEM 数据流处理。
      *
-     * abort() 会发 CAN×5 + BS×5，远端 pty 把这些字节原样回显回来，
-     * 屏幕上就是提示符前面一串方块（截图里那个乱码）。
-     * 静默期内把 CAN(0x18) / BS(0x08) 和 "**" 开头的十六进制头全部丢掉。
+     * 这里刻意和 Electron 版保持一致：无条件把整块交给 sentry.consume()，
+     * 由 sentry 自己决定哪些字节该回终端、哪些是协议数据。
      *
-     * 窗口 3000ms：实测回显经常在 1.5 秒后才到，原来设 1500 会漏。
+     * 为什么不要自己判断签名（之前踩过的坑）：
+     *   zmodem.js 的 Sentry 是一个完整的状态机，它内部有 _cache 用来
+     *   处理"签名被切在块边界"的情况。一旦我们抢在它前面做签名判断，
+     *   就会出两类问题：
+     *     1. 只喂含签名的块 → 后续纯二进制数据块被当成普通输出写进
+     *        终端，sentry 收不到，握手卡死、进度 0 B（sz/rz 卡住）；
+     *     2. 扣住尾部字节等下一块 → 远端安静下来时这些字节永不输出，
+     *        提示符被截断成 "y3138@de"。
+     *
+     * 正确的分工：handleData 只负责"把数据交给谁"，sentry 负责"怎么解析"。
      */
-    if (Date.now() < this._zmodemQuietUntil) {
-      const cleaned = this.stripZmodemNoise(bytes);
-      if (cleaned.length) this.writeBytes(cleaned);
-      return;
-    }
-
-    /*
-     * ZMODEM 检测：自己判断签名，不把数据流交给 sentry.consume()。
-     *
-     * 为什么不用 sentry.consume：
-     *   zmodem.js 内部维护一个 _cache，没匹配到签名时执行
-     *   `_cache.splice(21)` —— 只保留最后 21 字节，其余直接丢弃。
-     *   而 _to_terminal 只传「当前块」，_cache 里被扣住的部分
-     *   永远输出不出来。表现就是提示符被吃掉半截（比如只剩 "y3138@de"）。
-     *
-     * 现在的做法：
-     *   1. 正常数据立刻写终端，一个字不扣
-     *   2. 只有真的看到 "**\x18"（ZMODEM 签名）才交给 sentry 处理
-     *   3. 签名可能被切在块边界，所以只扣住尾部 2 字节等下一块
-     */
-    if (!this.sentry) {
-      this.write(this.decoder.decode(bytes, { stream: true }));
-      return;
-    }
-
-    const all = this._zhold ? this._zhold.concat(bytes) : bytes;
-    this._zhold = null;
-
-    // 找签名 "**" + ZDLE(0x18)
-    let sigAt = -1;
-    for (let i = 0; i + 2 < all.length; i += 1) {
-      if (all[i] === 42 && all[i + 1] === 42 && all[i + 2] === 24) {
-        sigAt = i;
-        break;
+    if (this.sentry) {
+      try {
+        this.sentry.consume(bytes);
+      } catch {
+        /*
+         * 解析抛异常不能拖垮终端：退回普通输出。
+         * 这种情况一般意味着 zmodem.js 遇到了畸形数据，
+         * 用户至少还能看到屏幕上的内容并继续操作。
+         */
+        this.write(this.decoder.decode(bytes, { stream: true }));
       }
-    }
-
-    if (sigAt < 0) {
-      /*
-       * 没有签名：只把可能被切开的尾部留下来等下一块，
-       * 前面全部立刻输出。尾部最多 2 字节（"**" 或 "*\x18"）。
-       */
-      const n = all.length;
-      let hold = 0;
-      if (n >= 1 && all[n - 1] === 42) hold = 1;
-      if (n >= 2 && all[n - 1] === 42 && all[n - 2] === 42) hold = 2;
-      if (n >= 2 && all[n - 1] === 24 && all[n - 2] === 42) hold = 2;
-
-      if (hold > 0) {
-        const cut = n - hold;
-        if (cut > 0) this.writeBytes(all.slice(0, cut));
-        this._zhold = all.slice(cut);
-      } else if (n > 0) {
-        this.writeBytes(all);
-      }
+      this.replayPending = false;
       return;
     }
 
-    // 找到签名：签名之前的内容正常输出，签名及之后交给 sentry
-    if (sigAt > 0) this.writeBytes(all.slice(0, sigAt));
-    try {
-      this.sentry.consume(all.slice(sigAt));
-    } catch {
-      // 解析失败就当普通输出，不能让终端挂掉
-      this.writeBytes(all.slice(sigAt));
-    }
+    // 没有 zmodem.js（加载失败）：全部当普通输出
+    this.write(this.decoder.decode(bytes, { stream: true }));
     this.replayPending = false;
   }
 
@@ -1190,6 +1393,24 @@ export class TerminalSession {
     this.stopScript();
     this.zsession = zsession;
     const isUpload = zsession.type === 'send';
+    /*
+     * 诊断：把 zsession.type 打到日志里。
+     *
+     * rz（远端接收）时 zsession.type 应该是 'send'（远端发、本地收），
+     * 但实测 rz 没被拦截，怀疑 type 值不是预期的字符串。
+     * 这里记录原始值，排查完可以删掉。
+     */
+    try {
+      const app = window.go && window.go.main && window.go.main.App;
+      if (app && typeof app.LogFrontend === 'function') {
+        app.LogFrontend({
+          level: 'info',
+          message: '[ZMODEM] type=' + String(zsession.type) + ' isUpload=' + isUpload,
+        }).catch(() => {});
+      }
+    } catch {
+      /* ignore */
+    }
     this.setZmodem(
       true,
       isUpload ? 'ZMODEM 上传：选择要发送的文件' : 'ZMODEM 下载中…',
@@ -1204,7 +1425,7 @@ export class TerminalSession {
         clearInterval(this._zmodemWatchdog);
         this._zmodemWatchdog = null;
       }
-      this._zmodemQuietUntil = Date.now() + 3000;
+      this._zmodemQuietUntil = Date.now() + 1500;
       this.setZmodem(false);
       /*
        * 焦点恢复要延迟 + 重试。
@@ -1314,7 +1535,7 @@ export class TerminalSession {
                   clearInterval(this._zmodemWatchdog);
                   this._zmodemWatchdog = null;
                 }
-                this._zmodemQuietUntil = Date.now() + 3000;
+                this._zmodemQuietUntil = Date.now() + 1500;
                 this.setZmodem(false);
                 this.focus();
               }
@@ -1339,77 +1560,53 @@ export class TerminalSession {
     }
 
     /*
-     * 弹原生「选择文件」对话框。
+     * rz（远端接收）不再支持，直接中止并引导用户改用 Ctrl+V。
      *
-     * ZMODEM 的 on_detect 不是用户手势触发的，网页的 <input type="file">
-     * 打不开（浏览器要求在点击事件里才能弹框）。Electron 版靠 preload 桥
-     * window.__mysshFiles，Wails 版没有这个桥 —— 之前这段代码整段被跳过，
-     * 所以 rz 永远弹不出选择框，远端只能一直发 CCCCCCC。
+     * 为什么去掉 rz：
+     *   MySSH 的上传走独立 SSH session（cat > 文件），比 ZMODEM 更快更稳，
+     *   也不依赖远端装 lrzsz。保留两套语义不同的上传入口只会让用户困惑。
      *
-     * 现在改成调 Go 的 PickFiles + ReadFilesForZmodem：
-     * 原生对话框选文件，Go 读内容分块传回来，再交给 zmodem.js 发送。
+     * 用户习惯性敲 rz 时不能静默失败，必须中止会话并给出替代方案，
+     * 否则远端会一直发 CCCCCCC 等应答，终端看起来像卡死。
      */
-    this.setZmodem(true, 'ZMODEM 上传：正在选择文件…', true);
-    this.pickFilesForZmodem()
-      .then((files) => {
-        if (this.disposed || this.zsession !== zsession) return;
-        if (!files || !files.length) {
-          this.cancelZmodem();
-          return;
-        }
-        this.sendZmodemFiles(files);
-      })
-      .catch((err) => {
-        if (this.disposed) return;
-        this._notify('ZMODEM 选择文件失败：' + (err && err.message ? err.message : err));
-        this.cancelZmodem();
-      });
-  }
+    this.cancelZmodem();
 
-  /*
-   * 让用户选文件并把内容读成 File 对象，供 zmodem.js 发送。
-   *
-   * 两步：PickFiles 拿路径 → ReadFilesForZmodem 读内容。
-   * 返回 File[]，空数组表示用户取消。
-   */
-  async pickFilesForZmodem() {
-    const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
-    if (!app || typeof app.PickFiles !== 'function') {
-      throw new Error('文件选择不可用（后端未就绪）');
-    }
-
-    const picked = await app.PickFiles({ title: '选择要通过 ZMODEM 发送的文件' });
-    const paths = (picked && picked.paths) || [];
-    if (!paths.length) return [];
-
-    const files = [];
-    for (const path of paths) {
-      const res = await app.ReadFilesForZmodem({ path });
-      if (!res || !res.chunks) continue;
-
+    /*
+     * 延迟一点再打提示。
+     *
+     * cancelZmodem 发完 abort 序列后，远端 rz 还会吐出
+     * "rz waiting to receive." 之类的内容，通常几十毫秒后才到。
+     * 如果立刻写提示，会被远端这段回显盖掉或挤到上一行。
+     * 等 200ms 让远端输出先落地，再用 \r + 清行重写整行。
+     *
+     * 标点一律用英文半角且不加空格：终端字体里全角标点占两格，
+     * 和周围 ASCII 混排时看起来参差不齐；逗号后留空格又会在
+     * 等宽字体里多出一个字符宽度的空隙，整行显得松散。
+     * 行内除英文单词之间的自然间隔外不留多余空格。
+     */
+    setTimeout(() => {
+      if (this.disposed || !this.term) return;
+      this.write(
+        '\r\x1b[2K\x1b[33m要上传文件,请在资源管理器里复制文件后按' +
+          '\x1b[1;32mCtrl+V\x1b[0;33m,会直接传到远端当前目录.\x1b[0m\r\n'
+      );
       /*
-       * 把 base64 分块拼回完整字节。
-       * 用 base64 而不是整数数组：后端传 []int 会让 JSON 膨胀 3-4 倍。
+       * 再补一个回车，让远端 shell 重新画一次提示符。
+       *
+       * 提示信息是我们直接写进终端缓冲的，不是远端输出的，
+       * 所以光标会停在提示文字下一行的行首 —— 看起来像"卡住了"。
+       * 发一个空回车让 bash 打印新的 prompt，视觉上就干净收尾了。
+       *
+       * 200ms 后再发：此时 abort 已经生效、rz 已退出，
+       * 这个回车才会被 shell 吃到而不是喂给 rz。
        */
-      const parts = [];
-      for (const b64 of res.chunks) {
-        const bin = atob(b64);
-        const arr = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
-        parts.push(arr);
-      }
-      let total = 0;
-      for (const p of parts) total += p.length;
-      const buf = new Uint8Array(total);
-      let off = 0;
-      for (const p of parts) {
-        buf.set(p, off);
-        off += p.length;
-      }
+      setTimeout(() => {
+        if (this.disposed) return;
+        this.send({ type: 'input', data: '\r' });
+      }, 200);
+    }, 200);
 
-      files.push(new File([buf], res.name, { lastModified: res.mtime || Date.now() }));
-    }
-    return files;
+    // 不再弹 toast：终端里已经有提示，弹框是重复信息且打断操作。
   }
 
   /*
@@ -1551,7 +1748,7 @@ export class TerminalSession {
       this._zmodemWatchdog = null;
     }
     this.discardZmodemHold();
-    this._zmodemQuietUntil = Date.now() + 3000;
+    this._zmodemQuietUntil = Date.now() + 1500;
     if (zsession) {
       /*
        * Cancel means "tell the peer to give up": CAN×5 + BS×5 makes rz/sz
@@ -1916,10 +2113,72 @@ export class TerminalSession {
   async pasteClipboard() {
     try {
       const text = await navigator.clipboard.readText();
-      if (text && this.term && !this.disposed) this.term.paste(text);
+      if (!text) return;
+      if (this.term && !this.disposed) await this.pasteText(text);
     } catch {
       this._notify('粘贴失败：请允许浏览器访问剪贴板，或使用 Ctrl+Shift+V 授权');
     }
+  }
+
+  /*
+   * 粘贴一段文本，多行时先确认。
+   *
+   * 为什么需要确认：
+   *   终端把换行当成"回车"，粘贴 10 行文本就等于依次执行 10 条命令。
+   *   从文档里复制一段带换行的内容粘进来，很容易误执行破坏性命令
+   *   （rm、drop table、reboot 之类）。SecureCRT / iTerm2 都会先弹框。
+   *
+   * 判定阈值取 2 行：单行文本粘贴是安全且高频的，不该打扰；
+   * 一旦出现换行就有连发风险，让用户看一眼。
+   *
+   * 用户也可以选"逐行发送"：把多行当成一串命令连续发下去，
+   * 但仍然先展示一遍，避免完全不看一眼就执行。
+   */
+  async pasteText(text) {
+    const raw = String(text);
+    // 统一换行，避免 \r\n 被算成两行
+    const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines = normalized.split('\n');
+    // 末尾换行会产生一个空串，不算真实行
+    const meaningful = normalized.endsWith('\n') ? lines.slice(0, -1) : lines;
+
+    if (meaningful.length <= 1) {
+      this.term.paste(raw);
+      return;
+    }
+
+    /*
+     * 多行：弹确认框。预览最多 12 行，避免对话框被超长文本撑爆。
+     */
+    const previewLines = meaningful.slice(0, 12);
+    const more = meaningful.length > previewLines.length;
+    const preview = previewLines
+      .map((line, i) => `${String(i + 1).padStart(2, ' ')} │ ${line}`)
+      .join('\n');
+
+    let ok = false;
+    try {
+      ok = await this._confirmFn({
+        title: '粘贴多行文本',
+        message:
+          `剪贴板里有 ${meaningful.length} 行内容。\n` +
+          '终端会把每一行的换行当成回车，也就是依次执行这些命令。\n\n' +
+          preview +
+          (more ? `\n   … 还有 ${meaningful.length - previewLines.length} 行` : '') +
+          '\n\n确定要粘贴吗？',
+        okLabel: '粘贴并执行',
+        danger: true,
+      });
+    } catch {
+      ok = false;
+    }
+
+    if (!ok) {
+      this._notify('已取消粘贴');
+      return;
+    }
+    if (this.disposed || !this.term) return;
+    this.term.paste(raw);
   }
 
     /*
@@ -1938,22 +2197,6 @@ export class TerminalSession {
      */
   async smartPaste() {
     /*
-     * 诊断日志：粘贴这条链路涉及好几个环节（Go 读剪贴板、
-     * paneId 是否就绪、上传接口），出问题时只看界面看不出卡在哪一步。
-     * 每一步都写进 frontend.log，排查时直接翻文件。
-     */
-    const dbg = (msg) => {
-      try {
-        const a = window.go && window.go.main && window.go.main.App;
-        if (a && typeof a.LogFrontend === 'function') {
-          a.LogFrontend({ level: 'info', message: '[粘贴] ' + msg }).catch(() => {});
-        }
-      } catch {
-        /* ignore */
-      }
-    };
-
-    /*
      * 先问 Go 剪贴板里有没有文件。
      *
      * 必须走 Go：资源管理器 Ctrl+C 复制文件时放的是 CF_HDROP，
@@ -1962,25 +2205,23 @@ export class TerminalSession {
      * 用户按 Ctrl+V 就会完全没反应。
      */
     const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
-    dbg(`window.go 存在=${Boolean(app)} paneId=${this.paneId || '(空)'}`);
     if (app && typeof app.ReadClipboardFiles === 'function') {
       try {
-        const res = await app.ReadClipboardFiles({});
+        /*
+         * 不传参数：后端签名是 ReadClipboardFiles()，没有入参。
+         * 之前传了 {} 会报 "received 1 arguments to method ... expected 0"。
+         */
+        const res = await app.ReadClipboardFiles();
         const paths = (res && res.paths) || [];
-        dbg(`剪贴板文件数=${paths.length} ${paths.join(',')}`);
         if (paths.length) {
           await this.uploadFilesToRemote(paths);
           return;
         }
-      } catch (err) {
-        dbg('读剪贴板异常: ' + (err && err.message ? err.message : err));
+      } catch {
         /* 读不到就按文字粘贴 */
       }
-    } else {
-      dbg('ReadClipboardFiles 方法不存在');
     }
     // 没有文件就按文字粘贴
-    dbg('走文字粘贴分支');
     await this.pasteClipboard();
   }
 

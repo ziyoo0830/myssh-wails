@@ -12,6 +12,7 @@
 package ssh
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -577,6 +578,77 @@ func (c *Client) OpenShell() (*Shell, error) {
 		_ = pw.Close()
 	}()
 	return sh, nil
+}
+
+// ExecResult 是一次非交互命令的执行结果。
+type ExecResult struct {
+	// Stdout 是命令的标准输出。
+	Stdout []byte
+	// Stderr 是命令的标准错误。
+	Stderr []byte
+	// ExitCode 是远端命令的退出码。
+	ExitCode int
+}
+
+/*
+ * Exec 在独立 session 里执行一条命令，不分配 PTY。
+ *
+ * 为什么要单独提供这个方法，而不是往窗格的 PTY 里写命令：
+ *   往 PTY 写任何东西，远端 shell 都会把输入回显到屏幕上。
+ *   上传文件时要把几十行 base64 喂进 heredoc，用 PTY 的话
+ *   用户会看到满屏乱码（stty -echo 也不可靠，数据发太快时
+ *   终端驱动可能已经在回显了）。
+ *
+ *   不分配 PTY 的 exec session 没有行规程，stdin 直接进进程，
+ *   屏幕上干干净净。这也是 scp/sftp 的实现思路。
+ *
+ * stdin 为 nil 时表示不提供输入；stdout/stderr 分别收集，方便
+ * 调用方区分"命令成功但没输出"和"命令报错"。
+ */
+func (c *Client) Exec(ctx context.Context, cmd string, stdin io.Reader) (*ExecResult, error) {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	if conn == nil {
+		return nil, errors.New("尚未建立 SSH 连接")
+	}
+
+	session, err := conn.NewSession()
+	if err != nil {
+		return nil, &ConnectError{Message: "创建 SSH 会话失败：" + MapError(err), Err: err}
+	}
+	defer session.Close()
+
+	if stdin != nil {
+		session.Stdin = stdin
+	}
+	var out, errBuf bytes.Buffer
+	session.Stdout = &out
+	session.Stderr = &errBuf
+
+	done := make(chan error, 1)
+	go func() { done <- session.Run(cmd) }()
+
+	select {
+	case <-ctx.Done():
+		// 调用方取消：关掉 session 让远端进程收到 HUP
+		_ = session.Signal(xssh.SIGTERM)
+		_ = session.Close()
+		<-done
+		return nil, ctx.Err()
+	case err := <-done:
+		res := &ExecResult{Stdout: out.Bytes(), Stderr: errBuf.Bytes()}
+		if err == nil {
+			return res, nil
+		}
+		// 远端命令非零退出时 x/crypto 返回 *ExitError，这不算连接错误
+		var ee *xssh.ExitError
+		if errors.As(err, &ee) {
+			res.ExitCode = ee.ExitStatus()
+			return res, nil
+		}
+		return res, &ConnectError{Message: MapError(err), Err: err}
+	}
 }
 
 // Close 关闭连接。重复调用是安全的。

@@ -1,35 +1,43 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
+	pathpkg "path"
 	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"myssh-wails/internal/ssh"
 )
+
+// advapi32 用于读取进程 token 的完整性级别（见 currentIntegrityLevel）。
+var advapi32 = syscall.NewLazyDLL("advapi32.dll")
 
 /*
  * 文件上传：Ctrl+V 粘贴文件时把本地文件传到远端 /tmp。
  *
- * 为什么不用 SFTP：
- *   Wails 版已经移除了 SFTP 模块，而且 SFTP 要额外的 sftp-server 通道。
- *   这里走 PTY 的标准输入，把文件分块 base64 后交给远端的 base64 -d 还原，
- *   只要能连上 SSH 就一定可用，不依赖服务器装没装 sftp-server。
+ * 传输方式：复用窗格的 SSH 连接开一个**不分配 PTY** 的 exec session，
+ * 把本地文件直接灌进远端命令的 stdin：
+ *     mkdir -p '<dir>' && cat > '<path>'
+ * 只要 SSH 能连就一定可用，不依赖服务器装没装 sftp-server。
  *
- * 流程：
- *   1. 前端调 PickFiles 弹系统文件选择框，拿到本地路径
- *   2. 前端调 UploadToPane，后端分块读文件 → base64 → 写进终端
- *   3. 远端命令形如：
- *      base64 -d > /tmp/xxx <<'MYSSH_EOF'
- *      <base64 内容>
- *      MYSSH_EOF
- *      用 heredoc 而不是管道，避免大文件把 shell 缓冲区撑爆。
+ * 为什么不能往窗格的 PTY 里写：
+ *   PTY 会回显收到的每一个字节。几十行文件内容灌进去，用户看到
+ *   满屏乱码（实测 stty -echo 也挡不住，数据发得比命令生效快时
+ *   终端驱动已经在回显了）。不分配 PTY 的 session 没有行规程，
+ *   屏幕完全干净 —— 这也是 scp/sftp 的实现思路。
+ *
+ * 另外：不用 SFTP 是因为 Wails 版已移除该模块，且 sftp-server
+ * 不是每台服务器都装。
  */
-
-// 单个上传块的大小。base64 后约 4/3 倍，4 MB 原文 ≈ 5.3 MB 传输量。
-const uploadChunkSize = 4 * 1024 * 1024
 
 // PickFiles 弹出系统文件选择框，返回选中的本地绝对路径。
 func (a *App) PickFiles(p map[string]interface{}) (interface{}, error) {
@@ -202,53 +210,75 @@ func (a *App) UploadToPane(p map[string]interface{}) (interface{}, error) {
  * 而且中间任何一段丢失都会让整个文件坏掉。分块后每块独立成行，
  * heredoc 会逐行喂给 base64 -d，内存占用恒定。
  */
-func uploadOneFile(pane interface{ Write([]byte) error }, local, remote string) (int64, error) {
+/*
+ * 上传实现：走独立 SSH session 的 stdin，不碰 PTY。
+ *
+ * 为什么不往窗格的 PTY 里写 heredoc：
+ *   远端 shell 会把 PTY 收到的每一行都回显到屏幕，几十行 base64
+ *   就会变成满屏乱码。加 stty -echo 也不可靠 —— 数据发得比命令
+ *   生效快时，终端驱动已经在回显了（实测仍会漏出几屏）。
+ *
+ *   改成不分配 PTY 的 exec session 后，stdin 直接进进程，
+ *   没有行规程、没有回显，屏幕完全干净。scp/sftp 就是这么做的。
+ *
+ * 远端命令用 sh -c 包一层，保证：
+ *   - 目标目录自动创建（mkdir -p）
+ *   - 写入失败有明确退出码
+ */
+func uploadOneFile(pane execRunner, local, remote string) (int64, error) {
 	f, err := os.Open(local)
 	if err != nil {
 		return 0, fmt.Errorf("打开本地文件失败: %w", err)
 	}
 	defer f.Close()
 
-	// 起 heredoc 头和重定向
-	header := fmt.Sprintf("base64 -d > %s <<'MYSSH_UPLOAD_EOF'\n", shellQuote(remote))
-	if err := pane.Write([]byte(header)); err != nil {
+	info, err := f.Stat()
+	if err != nil {
+		return 0, fmt.Errorf("读取本地文件信息失败: %w", err)
+	}
+	if info.IsDir() {
+		return 0, fmt.Errorf("%s 是目录，暂不支持", local)
+	}
+
+	/*
+	 * mkdir -p 目标目录，再 cat 到文件。cat 直接吃原始字节，
+	 * 不需要 base64 解码，也就不用额外依赖。
+	 *
+	 * 注意目录切分必须用 path.Dir 而不是 filepath.Dir：
+	 * 我们在 Windows 上运行，filepath.Dir("/tmp/a.txt") 会返回
+	 * `\tmp`（反斜杠）—— 那是 Windows 的分隔符，远端 Linux 收到
+	 * `mkdir -p '\tmp'` 会在当前目录建一个名字叫 `\tmp` 的文件夹。
+	 * path 包按 POSIX 规则处理，得到正确的 `/tmp`。
+	 */
+	cmd := fmt.Sprintf(
+		"mkdir -p %s && cat > %s && echo MYSSH_UPLOAD_DONE",
+		shellQuote(pathpkg.Dir(remote)),
+		shellQuote(remote),
+	)
+
+	res, err := pane.Exec(context.Background(), cmd, f)
+	if err != nil {
 		return 0, err
 	}
-
-	var total int64
-	buf := make([]byte, uploadChunkSize)
-	for {
-		n, readErr := f.Read(buf)
-		if n > 0 {
-			total += int64(n)
-			// base64 后每 76 字符换行，heredoc 才能逐行喂
-			encoded := base64.StdEncoding.EncodeToString(buf[:n])
-			var line []byte
-			for i := 0; i < len(encoded); i += 76 {
-				end := i + 76
-				if end > len(encoded) {
-					end = len(encoded)
-				}
-				line = append(line, encoded[i:end]...)
-				line = append(line, '\n')
-			}
-			if err := pane.Write(line); err != nil {
-				return total, err
-			}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(string(res.Stderr))
+		if msg == "" {
+			msg = fmt.Sprintf("远端命令退出码 %d", res.ExitCode)
 		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return total, fmt.Errorf("读取本地文件失败: %w", readErr)
-		}
+		return 0, fmt.Errorf("写入远端失败：%s", msg)
 	}
 
-	// heredoc 结束符
-	if err := pane.Write([]byte("MYSSH_UPLOAD_EOF\n")); err != nil {
-		return total, err
-	}
-	return total, nil
+	return info.Size(), nil
+}
+
+/*
+ * execRunner 是 uploadOneFile 需要的最小接口。
+ *
+ * 定义成接口而不是直接依赖 *ssh.Pane，是为了让测试可以塞一个假的实现，
+ * 不用真连服务器就能验证命令拼得对不对。
+ */
+type execRunner interface {
+	Exec(ctx context.Context, cmd string, stdin io.Reader) (*ssh.ExecResult, error)
 }
 
 /*
@@ -269,43 +299,45 @@ func shellQuote(s string) string {
 	return out + "'"
 }
 
-// filepathBase 是 filepath.Base 的小包装，避免 import 冲突。
-func filepathBase(p string) string { return filepath.Base(p) }
-
 /*
- * SaveFileForZmodem 让用户选保存位置，并把数据写到本地。
+ * SaveFileForZmodem 把 sz 传过来的文件直接写进系统下载目录，不弹对话框。
  *
- * 为什么不走浏览器的 Z.Browser.save_to_disk：
- *   那会触发 WebView2 的内置下载流程，Windows 会弹一个系统「另存为」
- *   对话框，默认目录是 Downloads。但 WebView2 的下载进程对那个目录
- *   没有写权限（沙箱账户只读），于是报「你没有权限在此位置保存文件」。
+ * 为什么不再弹「另存为」：
+ *   SecureCRT 的行为就是"收完直接落到下载目录，提示一下路径"。
+ *   弹窗有两个硬伤：
+ *     1. Wails 的 SaveFileDialog 会带上 WebView2 的父窗口上下文，
+ *        而那个 shell 扩展在 Downloads 上会做一次写入预检 ——
+ *        预检用的是渲染进程的低权限令牌，不是我们 Go 进程的，
+ *        于是即使 Go 自己 os.Create 完全没问题（已验证），
+ *        对话框仍会弹「你没有权限在此位置保存文件」；
+ *     2. 多文件传输时每个文件弹一次框，非常烦。
  *
- *   这里用 Go 的 SaveFileDialog：对话框由主进程弹出，
- *   文件也由主进程写，权限跟着 MySSH 进程走，不会有沙箱问题。
+ *   改成直接写：目录由 Go 解析（%USERPROFILE%\Downloads），
+ *   权限跟着主进程走，不会有沙箱问题。
+ *
+ * 重名处理：Windows 资源管理器习惯是 "name (1).ext"，
+ * 这里沿用同样的规则，避免覆盖用户已有的文件。
  *
  * 参数：
- *   name  建议的文件名
- *   data  base64 编码的文件内容（分块传，避免大文件撑爆 JSON）
+ *   name   文件名
+ *   chunks base64 编码的文件内容（分块传，避免大文件撑爆 JSON）
  */
 func (a *App) SaveFileForZmodem(p map[string]interface{}) (interface{}, error) {
-	if a.ctx == nil {
-		return nil, fmt.Errorf("应用尚未就绪")
-	}
 	name, _ := p["name"].(string)
 	if name == "" {
 		name = "download.bin"
 	}
 
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title:           "保存文件",
-		DefaultFilename: name,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("打开保存对话框失败: %w", err)
-	}
-	// 用户取消
-	if path == "" {
-		return map[string]interface{}{"ok": false, "canceled": true}, nil
+	/*
+	 * 只取文件名部分，丢掉客户端可能带上的目录。
+	 *
+	 * sz 传过来的 details.name 来自远端，理论上只有文件名，
+	 * 但远端可以构造 "../../etc/passwd" 这种路径穿越 ——
+	 * 必须在这里剥掉目录，否则会写到下载目录之外。
+	 */
+	name = filepath.Base(filepath.FromSlash(name))
+	if name == "." || name == ".." || name == string(filepath.Separator) {
+		name = "download.bin"
 	}
 
 	// 拼接分块内容
@@ -317,9 +349,49 @@ func (a *App) SaveFileForZmodem(p map[string]interface{}) (interface{}, error) {
 		}
 	}
 
-	f, err := os.Create(path)
-	if err != nil {
-		return nil, fmt.Errorf("创建文件失败: %w", err)
+	/*
+	 * 多级回退：按候选目录顺序实际试写，第一个成功的就是目标。
+	 *
+	 * 为什么需要多级而不是只试 Downloads：
+	 *   有些受管控的机器会给用户目录挂一条限制性 ACE
+	 *   （例如把某个组设为 ReadAndExecute），这时 Downloads
+	 *   和 %TEMP% 都可能拒绝访问 —— 只回退一次不够。
+	 *
+	 * 顺序：Downloads → 桌面 → 文档 → 用户主目录 → %TEMP% → 程序目录。
+	 * 前四个是用户实际想找的地方，%TEMP% 和程序目录是最后兜底，
+	 * 至少保证数据不丢。
+	 */
+	var (
+		f       *os.File
+		path    string
+		openErr error
+	)
+	for _, dir := range downloadCandidates() {
+		candidate := uniquePath(dir, name)
+		fh, err := os.Create(candidate)
+		if err == nil {
+			f = fh
+			path = candidate
+			openErr = nil
+			a.diagLog("保存成功: %s", candidate)
+			break
+		}
+		/*
+		 * 每个失败的候选都单独记一条，不要只记第一个。
+		 *
+		 * 排查这类"明明有权限却写不进去"的问题时，最关键的信息是
+		 * 「哪个目录失败、错误码是什么」。Windows 的错误信息很笼统
+		 * （一律是"拒绝访问"），需要配合错误码和进程身份才能定位。
+		 */
+		a.diagLog("保存失败: dir=%s err=%v", dir, err)
+		// 记住第一个错误，全部失败时回报它（更有代表性）
+		if openErr == nil {
+			openErr = err
+		}
+	}
+	if f == nil {
+		a.diagLog("保存全部失败，进程身份=%s", processIdentity())
+		return nil, fmt.Errorf("创建文件失败（所有候选目录都不可写）：%v", openErr)
 	}
 	defer f.Close()
 
@@ -345,4 +417,157 @@ func (a *App) SaveFileForZmodem(p map[string]interface{}) (interface{}, error) {
 		"path":  path,
 		"bytes": total,
 	}, nil
+}
+
+/*
+ * downloadCandidates 返回保存文件时可以尝试的目录，按优先级排列。
+ *
+ * 为什么不是一个目录而是列表：
+ *   某些受管控的环境会在用户目录上挂限制性 ACE（比如把某个组
+ *   设成 ReadAndExecute 且不继承），此时 Downloads 和 %TEMP%
+ *   同时不可写。硬编码单一目录会让下载功能整个失效。
+ *
+ *   这里只负责列候选，能不能写由调用方实际 os.Create 决定 ——
+ *   不靠 ACL 检查猜，因为 ACL 可能被组策略、父目录继承、
+ *   完整性级别等多种因素影响，只有真写一次才准。
+ */
+func downloadCandidates() []string {
+	list := make([]string, 0, 6)
+
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		// Downloads 优先：用户预期文件出现在这里
+		dl := filepath.Join(home, "Downloads")
+		if info, err := os.Stat(dl); err == nil && info.IsDir() {
+			list = append(list, dl)
+		} else if err := os.MkdirAll(dl, 0o755); err == nil {
+			list = append(list, dl)
+		}
+		// 其次是用户熟悉的其他位置
+		list = append(list,
+			filepath.Join(home, "Desktop"),
+			filepath.Join(home, "Documents"),
+			home,
+		)
+	}
+
+	// 兜底：临时目录 + 程序所在目录
+	list = append(list, os.TempDir())
+	if exe, err := os.Executable(); err == nil {
+		list = append(list, filepath.Dir(exe))
+	}
+
+	// 去重，避免同一个目录被试两次
+	seen := make(map[string]bool, len(list))
+	out := list[:0]
+	for _, dir := range list {
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		out = append(out, dir)
+	}
+	return out
+}
+
+/*
+ * uniquePath 生成一个不重名的文件路径。
+ *
+ * 规则和 Windows 资源管理器一致：
+ *   foo.txt → foo (1).txt → foo (2).txt → ...
+ *
+ * 为什么要这样做：sz 可能连续传同名文件（日志轮转、重复下载），
+ * 直接覆盖会让用户丢掉上一次的数据。资源管理器的编号习惯
+ * 用户已经熟悉，不增加认知负担。
+ *
+ * 上限 999：再多说明用户真的需要自己整理一下目录了，
+ * 这时候退到时间戳，保证一定能写成功。
+ */
+func uniquePath(dir, name string) string {
+	ext := filepath.Ext(name)
+	base := name[:len(name)-len(ext)]
+
+	candidate := filepath.Join(dir, name)
+	if _, err := os.Stat(candidate); err != nil {
+		return candidate
+	}
+	for i := 1; i < 1000; i++ {
+		candidate = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
+		if _, err := os.Stat(candidate); err != nil {
+			return candidate
+		}
+	}
+	return filepath.Join(dir, fmt.Sprintf("%s-%d%s", base, time.Now().UnixNano(), ext))
+}
+
+/*
+ * diagLog 把诊断信息同时写到 frontend.log 和主日志。
+ *
+ * 为什么单独写一份：sz 保存失败时用户在界面上只看到一句
+ * "拒绝访问"，看不出是哪个目录、什么错误码、进程是什么身份。
+ * 这几个信息决定了到底是 ACL 问题、句柄占用，还是别的。
+ *
+ * 走 a.LogFrontend 是为了复用已有的日志落盘逻辑（同一个文件，
+ * 同一个时间戳格式），排查时只看一个文件就够。
+ */
+func (a *App) diagLog(format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	_ = a.LogFrontend(map[string]interface{}{
+		"level":   "info",
+		"message": "[下载] " + msg,
+	})
+}
+
+/*
+ * processIdentity 返回当前进程的用户名和完整性级别，用于排查权限问题。
+ *
+ * 完整性级别很关键：同样的 ACL，High IL（管理员提权）和
+ * Medium IL（普通用户）的判定结果可能不同。报错时带上这个值，
+ * 就能立刻排除"是不是提权导致的差异"。
+ */
+func processIdentity() string {
+	user := os.Getenv("USERNAME")
+	if user == "" {
+		user = "(未知)"
+	}
+	// 完整性级别只能通过 Win32 API 取，失败就只报用户名
+	il := currentIntegrityLevel()
+	if il == "" {
+		return user
+	}
+	return user + " / " + il
+}
+
+/*
+ * currentIntegrityLevel 判断当前进程是否提权运行。
+ *
+ * 为什么不用解析完整性级别 SID：
+ *   syscall.SID 的 SubAuthorityCount / SubAuthority 字段在 Go
+ *   标准库里不可导出（它们是 C 结构体的字段名），解析 SID 的
+ *   写法编译不过。
+ *
+ * 排查权限问题时真正关心的只是"提权 / 不提权"这个二值状态，
+ * TokenElevation（信息类 20）返回一个 DWORD 就够，不用碰 SID。
+ */
+func currentIntegrityLevel() string {
+	h, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return ""
+	}
+	defer syscall.CloseHandle(syscall.Handle(h))
+
+	var elevated uint32
+	size := uint32(4)
+	r, _, _ := advapi32.NewProc("GetTokenInformation").Call(
+		uintptr(h), 20, // TokenElevation
+		uintptr(unsafe.Pointer(&elevated)),
+		uintptr(size),
+		uintptr(unsafe.Pointer(&size)),
+	)
+	if r == 0 {
+		return ""
+	}
+	if elevated != 0 {
+		return "High(已提权)"
+	}
+	return "Medium(普通用户)"
 }

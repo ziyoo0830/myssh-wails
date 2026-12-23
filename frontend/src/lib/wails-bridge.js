@@ -56,6 +56,10 @@ const ROUTES = {
     'POST /api/files/upload': (p) => app().UploadToPane(p),
     'GET /api/clipboard/files': () => app().ReadClipboardFiles(),
     'POST /api/files/save': (p) => app().SaveFileForZmodem(p),
+    /* ---------- sz/rz 降级（服务器没装 lrzsz 时） ---------- */
+    'POST /api/zmodem/detect': (p) => app().DetectLrzsz(p),
+    'POST /api/zmodem/download': (p) => app().DownloadFileFromPane(p),
+    'POST /api/zmodem/ls': (p) => app().ListRemoteFiles(p),
   };
 
 /** 把 URL + 查询参数 + 请求体解析成 payload */

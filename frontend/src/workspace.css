@@ -122,6 +122,54 @@
   background: var(--muted);
 }
 
+/*
+ * 标签整体状态色。
+ *
+ * 只有小圆点不够显眼：标签多了以后，7px 的灰点很难一眼扫到。
+ * 这里给整个标签加一层淡色底 + 左侧色条，断线/出错的会话
+ * 在标签栏里直接"跳"出来。
+ *
+ * 只在非 active 标签上染色：当前标签本来就有高亮，再叠色会太花。
+ */
+#tabbar .tab.tab-status-error:not(.active) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  box-shadow: inset 2px 0 0 var(--danger);
+}
+
+#tabbar .tab.tab-status-error:not(.active) .tab-title {
+  color: var(--danger);
+}
+
+#tabbar .tab.tab-status-disconnected:not(.active) {
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+  box-shadow: inset 2px 0 0 var(--muted);
+}
+
+#tabbar .tab.tab-status-disconnected:not(.active) .tab-title {
+  color: var(--text-3);
+  /*
+   * 断线的标签用虚线底划，和"还在跑"的实线标签区分开。
+   */
+  text-decoration: underline dashed color-mix(in srgb, var(--muted) 60%, transparent);
+  text-underline-offset: 3px;
+}
+
+#tabbar .tab.tab-status-connecting:not(.active) {
+  box-shadow: inset 2px 0 0 var(--warning);
+}
+
+/*
+ * active 标签也保留左侧色条，只是不叠底色 ——
+ * 用户切走以后仍然能记住"这个标签之前出过错"。
+ */
+#tabbar .tab.active.tab-status-error {
+  box-shadow: inset 2px 0 0 var(--danger);
+}
+
+#tabbar .tab.active.tab-status-disconnected {
+  box-shadow: inset 2px 0 0 var(--muted);
+}
+
 #tabbar .tab-split {
   display: inline-flex;
   align-items: center;

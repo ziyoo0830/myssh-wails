@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -191,7 +192,7 @@ type Pane struct {
 	logPath  string
 	closed   bool
 
-	stop     chan struct{}
+	stop chan struct{}
 	/*
 	 * shellDone 在 shell 会话结束时关闭。
 	 *
@@ -202,7 +203,7 @@ type Pane struct {
 	 */
 	shellDone chan struct{}
 	shellOnce sync.Once
-	stopOnce sync.Once
+	stopOnce  sync.Once
 }
 
 // Manager 管理所有窗格，并强制全局内存与数量上限。
@@ -282,13 +283,13 @@ func (m *Manager) OpenPane(opts PaneOptions) (*Pane, error) {
 
 	now := time.Now()
 	pane := &Pane{
-		id:       id,
-		manager:  m,
-		opts:     opts,
-		status:   StatusConnecting,
-		created:  now,
-		lastSeen: now,
-		stop:     make(chan struct{}),
+		id:        id,
+		manager:   m,
+		opts:      opts,
+		status:    StatusConnecting,
+		created:   now,
+		lastSeen:  now,
+		stop:      make(chan struct{}),
 		shellDone: make(chan struct{}),
 	}
 	m.panes[id] = pane
@@ -800,6 +801,26 @@ func (p *Pane) Write(data []byte) error {
 		return &ConnectError{Message: MapError(err), Err: err}
 	}
 	return nil
+}
+
+/*
+ * Exec 复用窗格的 SSH 连接执行一条非交互命令。
+ *
+ * 用途：上传文件时用独立 session 写盘，而不是往 PTY 里灌 heredoc。
+ * 往 PTY 写数据会被远端 shell 回显，屏幕上就是满屏 base64 乱码；
+ * 独立 session 不分配 PTY，没有行规程，屏幕上干干净净。
+ *
+ * 复用同一条连接（而不是新开一条 SSH）的好处是省掉一次握手，
+ * 也保证"窗格连的是哪台机器，文件就写到哪台机器"。
+ */
+func (p *Pane) Exec(ctx context.Context, cmd string, stdin io.Reader) (*ExecResult, error) {
+	p.mu.Lock()
+	client := p.client
+	p.mu.Unlock()
+	if client == nil {
+		return nil, errors.New("窗格尚未连接")
+	}
+	return client.Exec(ctx, cmd, stdin)
 }
 
 // Resize 调整终端大小（cols, rows 会被 clamp 到安全范围）。
