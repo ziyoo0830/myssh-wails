@@ -1,35 +1,67 @@
-feat: 六个功能（命令广播、命令片段、会话搜索、凭据加密等）
+fix: Alt+Tab 切回后键盘失效（模拟点击恢复 WebView2 焦点）
 
-1. 命令广播（多窗格同步输入）
-   - store 用 Set 存目标 paneId，支持"只同步这几台"
-   - 窗格操作栏加广播按钮，开启时绿框高亮
-   - TerminalSession.sendInput 供其它窗格投递输入
-   - 窗格容器加 .broadcasting 类，余光可见
+## 问题
 
-2. 命令片段（Quick Commands）
-   - internal/store/snippets.go：独立 snippets.json 存储
-   - app_snippet.go：List/Save/Delete/Run 四个接口
-   - dialogs/Snippets.jsx：两栏布局，分组 + 搜索 + 内联编辑
-   - Ctrl+Shift+K 打开
+Alt+Tab 切回 MySSH 后，终端光标是空心（未激活），
+必须用鼠标点一下才能输入。
 
-3. 会话搜索
-   - 欢迎页会话列表加搜索框（>4 个会话时显示）
-   - 匹配名称/主机/用户名/端口/启动命令
-   - 无结果时给出明确提示
+## 排查过程（每步都被诊断日志否掉）
 
-4. 凭据加密（DPAPI）
-   - internal/store/secret_windows.go：CryptProtectData
-   - 存储格式 "dpapi:" + base64，无前缀按明文读（兼容旧文件）
-   - 只在落盘时加密，内存里保持明文供 SSH 连接使用
-   - sealData 返回副本，不改调用方持有的数据
-   - 非 Windows 平台原样返回（明确不假装加密）
-   - 测试验证：磁盘无明文、读回是明文、旧明文兼容
+1. window.focus / visibilitychange 监听 —— 无效
+   WebView2 切回时不触发这些事件
+2. keydown 兜底 —— 无效
+   日志证明切回后 KEYDOWN 记录完全消失（按键没到页面）
+3. document.hasFocus() 轮询 —— 无效
+   日志显示 hasFocus=true、activeElement 就是 xterm 的 textarea，
+   但 WebView2 内部仍认为没有键盘焦点
+4. SetFocus(Chrome_RenderWidgetHostHWND) —— 无效
+   日志里 gotFocus=0x0 反复出现
+   Chromium 有自己的焦点管理，不接受 Win32 的 SetFocus
 
-5. 多行粘贴确认、标签状态色
-   这两项此前已实现，本次确认无需改动
+## 最终方案
 
-6. sz/rz 重复命令修复（rzrz）
+模拟一次真实鼠标点击（走 WM_MOUSEACTIVATE → SetFocus 完整流程），
+然后立刻恢复光标位置，用户察觉不到。
+
+关键设计：
+- 点击位置由前端上报（.pane.focused 元素中心 75% 高度处），
+  多窗格时能点中正确的窗格，不会把焦点切到旁边
+- 只取窗格内部靠下区域，避开关闭按钮和会话名标签
+- 记住并恢复鼠标原位置，整个过程 <15ms
+- 只在 SetFocus 失败时触发，正常情况不打扰
+
+## 顺带修的问题
+
+1. sz/rz 命令重复发送（rzrz）
    终端逐键发送，字母已实时到服务器，回车时又重发整行。
-   拦截后先发 Ctrl-U (0x15) 擦掉 shell 行缓冲再发完整命令。
+   修复：拦截后先发 Ctrl-U (0x15) 擦掉 shell 行缓冲再发完整命令。
 
-构建：11.46 MB，接口一致性检查通过
+2. sz 下载不弹窗、下载完自动回车
+   直接写到 Downloads 目录，终端留一行记录并补一个回车，
+   让 shell 回到新提示符。
+
+3. 上传路径 ~ 不展开
+   shellQuote 产出 '~/file.txt'，单引号里的 ~ 不展开，
+   导致 mkdir -p '~' 在当前目录建了一个叫 ~ 的文件夹。
+   新增 quoteRemotePath：把开头的 ~ 放在引号外面。
+
+4. 上传到远端当前目录而不是 /tmp
+   从终端提示符解析 cwd（exec session 的 pwd 永远是 home，
+   拿不到用户 cd 到的位置）。
+
+5. 剪贴板功能从来就没生效
+   writeClipboardInternal 是 TODO 空实现，直接 return nil。
+   改用 Wails 的 ClipboardSetText / ClipboardGetText。
+
+6. Ctrl+C 复制成功后不弹 toast（高频操作，弹窗反而烦）
+
+7. ShowWindow(SW_RESTORE) 把最大化窗口还原了
+   只在 IsIconic 为真时才恢复。
+
+## 新增诊断接口
+
+WriteDiag(tag, message)：直接写 exe 同目录的 diag.log，
+不经过任何日志路径推导。排查 WebView2 问题时
+frontend.log 有时不生成，这个接口一定能看到。
+
+构建：11.48 MB

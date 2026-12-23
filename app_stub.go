@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"myssh-wails/internal/store"
 )
@@ -36,13 +39,26 @@ func (a *App) setSettingsInternal(p map[string]interface{}) error {
 /* ---------------- 剪贴板 ---------------- */
 
 func (a *App) writeClipboardInternal(text string) error {
-	// TODO: 用 Wails 的 clipboard 或 Win32 API
-	return nil
+	/*
+	 * 写系统剪贴板。
+	 *
+	 * 为什么必须有后端实现：浏览器侧 navigator.clipboard.writeText
+	 * 在"页面失焦"或"最近没有用户手势"时会抛 NotAllowedError。
+	 * 终端里选中文字再按 Ctrl+C 恰好可能不满足手势条件，
+	 * 于是复制失败 —— 用户看到"复制失败：剪贴板不可用"。
+	 * Wails 的 ClipboardSetText 走原生 API，没有这些限制。
+	 */
+	if a.ctx == nil {
+		return fmt.Errorf("应用尚未就绪")
+	}
+	return runtime.ClipboardSetText(a.ctx, text)
 }
 
 func (a *App) readClipboardInternal() (string, error) {
-	// TODO: 用 Wails 的 clipboard 或 Win32 API
-	return "", nil
+	if a.ctx == nil {
+		return "", fmt.Errorf("应用尚未就绪")
+	}
+	return runtime.ClipboardGetText(a.ctx)
 }
 
 /* ---------------- 主机密钥 ---------------- */

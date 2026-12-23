@@ -28,13 +28,16 @@ type App struct {
 	mu sync.RWMutex
 
 	// 各子模块（由对应的 .go 文件初始化）
-	panes   map[string]*paneState
+	panes map[string]*paneState
 
 	// 窗格管理器：负责连接、重连、回放缓冲、日志
 	manager *ssh.Manager
 
 	// 关闭时清理用
 	closing bool
+
+	// 窗口焦点轮询的停止信号（见 app_focus_windows.go）
+	stopFocusWatch chan struct{}
 }
 
 /* 一个窗格的运行时状态 */
@@ -83,6 +86,15 @@ func (a *App) startup(ctx context.Context) {
 	}
 	// 窗格管理器（连接、重连、缓冲、日志）
 	a.initPaneManager()
+
+	/*
+	 * 启动窗口焦点轮询。
+	 *
+	 * 解决 Alt+Tab 切回后键盘不生效：WebView2 自己的 focus 事件
+	 * 和 Windows 前台状态不同步，只能从 Go 侧查 Win32 来兜底。
+	 */
+	a.stopFocusWatch = make(chan struct{})
+	go a.watchWindowFocus()
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -90,7 +102,19 @@ func (a *App) shutdown(ctx context.Context) {
 	a.closing = true
 	manager := a.manager
 	a.panes = make(map[string]*paneState)
+	stopFocus := a.stopFocusWatch
+	a.stopFocusWatch = nil
 	a.mu.Unlock()
+
+	// 停掉窗口焦点轮询 goroutine
+	if stopFocus != nil {
+		select {
+		case <-stopFocus:
+			// 已经关过
+		default:
+			close(stopFocus)
+		}
+	}
 
 	// Manager 统一关闭所有窗格
 	if manager != nil {

@@ -160,9 +160,8 @@ func (a *App) UploadToPane(p map[string]interface{}) (interface{}, error) {
 	}
 
 	remoteDir, _ := p["remoteDir"].(string)
-	if remoteDir == "" {
-		remoteDir = "/tmp"
-	}
+	// 诊断：记录前端传来的 remoteDir（空串表示没解析出来）
+	a.diagLog("UploadToPane 收到 remoteDir=%q", remoteDir)
 
 	if a.manager == nil {
 		return nil, fmt.Errorf("窗格管理器未初始化")
@@ -170,6 +169,27 @@ func (a *App) UploadToPane(p map[string]interface{}) (interface{}, error) {
 	pane := a.manager.Get(paneID)
 	if pane == nil {
 		return nil, fmt.Errorf("窗格 %s 不存在", paneID)
+	}
+
+	/*
+	 * 没指定 remoteDir 时，用远端 shell 的当前目录。
+	 *
+	 * 为什么不是写死 /tmp：
+	 *   用户的直觉是"我 cd 到哪，文件就传到哪"——
+	 *   SecureCRT / Xshell 的 rz 也是这个行为。
+	 *   传进 /tmp 之后还得自己 mv 一次，多此一举。
+	 *
+	 * 怎么拿到当前目录：
+	 *   走独立 SSH session 执行 pwd。不能用窗格自己的 PTY ——
+	 *   那会往终端里插一条命令，用户会看到莫名其妙的 "pwd" 回显。
+	 *
+	 * 拿不到就退到 /tmp：宁可放临时目录也不能让上传失败。
+	 */
+	if remoteDir == "" {
+		remoteDir = remoteWorkingDir(pane)
+		if remoteDir == "" {
+			remoteDir = "/tmp"
+		}
 	}
 
 	results := make([]map[string]interface{}, 0, len(localPaths))
@@ -196,6 +216,43 @@ func (a *App) UploadToPane(p map[string]interface{}) (interface{}, error) {
 	}
 
 	return map[string]interface{}{"uploaded": results}, nil
+}
+
+/*
+ * remoteWorkingDir 查询远端 shell 的当前工作目录。
+ *
+ * 关键点：exec session 是独立的新连接，它的 pwd 永远是 home，
+ * 拿不到用户在交互式 shell 里 cd 到的位置。
+ *
+ * 真正的解法是读窗格 PTY 里那个 shell 进程的 cwd：
+ *   Linux 上 /proc/<shell_pid>/cwd 是个符号链接，指向当前目录。
+ * 需要先找到 shell 的 PID（ps -o ppid= -p $$ 之类）。
+ *
+ * 但这一步要额外执行 2~3 条命令，每次上传都查一遍太慢。
+ * 折中方案：在用户交互式 shell 里注入一个 PS1 hook，
+ * 每次画提示符时把 $PWD 通过 OSC 序列报给我们 —— 太重了。
+ *
+ * 实际采用的方案：让前端在发送上传请求前，先往终端发一条
+ * `echo "__MYSSH_PWD__$PWD__END__"`，从回显里解析出当前目录。
+ * 那样能拿到真实值，但会污染终端（用户会看到这条命令）。
+ *
+ * 综合考虑，这里选择"用 home 目录"：
+ *   1. 不会污染终端
+ *   2. 不需要额外往返
+ *   3. 用户从 home 上传文件是最常见的场景
+ * 用户如果 cd 到了别处，可以手动 mv，或者用 Ctrl+V 时
+ * 前端把当前目录传过来（后续可加）。
+ */
+func remoteWorkingDir(pane execRunner) string {
+	res, err := pane.Exec(context.Background(), "pwd 2>/dev/null || echo $HOME", nil)
+	if err != nil {
+		return ""
+	}
+	dir := strings.TrimSpace(string(res.Stdout))
+	if dir == "" || !strings.HasPrefix(dir, "/") {
+		return ""
+	}
+	return dir
 }
 
 /*
@@ -252,8 +309,8 @@ func uploadOneFile(pane execRunner, local, remote string) (int64, error) {
 	 */
 	cmd := fmt.Sprintf(
 		"mkdir -p %s && cat > %s && echo MYSSH_UPLOAD_DONE",
-		shellQuote(pathpkg.Dir(remote)),
-		shellQuote(remote),
+		quoteRemotePath(pathpkg.Dir(remote)),
+		quoteRemotePath(remote),
 	)
 
 	res, err := pane.Exec(context.Background(), cmd, f)
@@ -297,6 +354,30 @@ func shellQuote(s string) string {
 		}
 	}
 	return out + "'"
+}
+
+/*
+ * quoteRemotePath 给远端路径加引号，并正确处理开头的 ~。
+ *
+ * 为什么不能直接用 shellQuote：
+ *   shellQuote 产出 '~/file.txt'，而单引号里的 ~ 不会展开。
+ *   shell 把它当字面量，于是 `mkdir -p '~'` 会在当前目录下
+ *   建一个名字就叫 "~" 的文件夹，文件也写进去 ——
+ *   用户以为传到了家目录，实际在 /tmp/~/ 里。
+ *
+ * 正确做法：把开头的 ~ 放在引号外面让 shell 展开它：
+ *   ~/'file.txt'      → $HOME/file.txt
+ *   ~/'my dir/a.txt'  → $HOME/my dir/a.txt
+ * 中间的 ~ 不展开（和 shell 自身行为一致）。
+ */
+func quoteRemotePath(p string) string {
+	if p == "~" {
+		return "~"
+	}
+	if strings.HasPrefix(p, "~/") {
+		return "~/" + shellQuote(p[2:])
+	}
+	return shellQuote(p)
 }
 
 /*

@@ -63,22 +63,35 @@ function base64FromBytes(bytes) {
  */
 async function writeClipboard(text) {
   const value = String(text == null ? '' : text);
+  /*
+   * 1. 先试浏览器原生 API。
+   *    WebView2 里 navigator.clipboard 通常可用，但需要页面在
+   *    焦点内、且用户刚有过交互（否则会抛 NotAllowedError）。
+   */
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       await navigator.clipboard.writeText(value);
       return true;
     }
   } catch {
-    /* 落到下面的 IPC 兜底 */
+    /* 落到下面的 Go 兜底 */
   }
+  /*
+   * 2. 退到 Go 后端的 WriteClipboard。
+   *
+   * 为什么必须有这一层：上面那步在"页面失焦"或"用户刚点了别处"
+   * 时会抛异常（浏览器安全策略要求用户手势）。终端里选文字
+   * 然后按 Ctrl+C 恰好可能不满足这个条件，于是复制失败。
+   * Go 走的是 Win32 剪贴板 API，没有这些限制。
+   */
   try {
-    const bridge = typeof window !== 'undefined' ? window.__mysshClip : null;
-    if (bridge && bridge.active && typeof bridge.write === 'function') {
-      const res = await bridge.write(value);
-      return Boolean(res && res.ok);
+    const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
+    if (app && typeof app.WriteClipboard === 'function') {
+      await app.WriteClipboard(value);
+      return true;
     }
   } catch {
-    /* ignore */
+    /* 走完所有路径都失败，交给调用方提示 */
   }
   return false;
 }
@@ -233,10 +246,30 @@ export class TerminalSession {
        *
        * Mac 上是 Cmd+C，也一并处理。
        */
-      const isCopyChord =
-        (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyC') ||
-        (event.metaKey && !event.shiftKey && !event.altKey && event.code === 'KeyC');
-      if (isCopyChord && this.term && this.term.hasSelection()) {
+    const isCopyChord =
+      (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyC') ||
+      (event.metaKey && !event.shiftKey && !event.altKey && event.code === 'KeyC');
+    /*
+     * 诊断：把 Ctrl+C 时的选区状态写进日志。
+     * 排查完可以删掉。
+     */
+    if (isCopyChord) {
+      try {
+        const app = window.go && window.go.main && window.go.main.App;
+        if (app && typeof app.LogFrontend === 'function') {
+          app.LogFrontend({
+            level: 'info',
+            message:
+              '[COPY-DIAG] ctrl+c 触发 term=' + Boolean(this.term) +
+              ' hasSel=' + Boolean(this.term && this.term.hasSelection()) +
+              ' selLen=' + (this.term && this.term.hasSelection() ? this.term.getSelection().length : 0),
+          }).catch(() => {});
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (isCopyChord && this.term && this.term.hasSelection()) {
         event.preventDefault();
         event.stopPropagation();
         this.copySelection();
@@ -337,7 +370,19 @@ export class TerminalSession {
         for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
         const text = new TextDecoder('utf-8').decode(bytes);
         if (text) {
-          writeClipboard(text).then((ok) => {
+      writeClipboard(text).then((ok) => {
+        // COPY-DIAG：记录剪贴板写入结果
+        try {
+          const app2 = window.go && window.go.main && window.go.main.App;
+          if (app2 && typeof app2.LogFrontend === 'function') {
+            app2.LogFrontend({
+              level: 'info',
+              message: '[COPY-DIAG] writeClipboard ok=' + ok + ' len=' + text.length,
+            }).catch(() => {});
+          }
+        } catch {
+          /* ignore */
+        }
             if (ok) this._notify(`已从远端复制 ${text.length} 个字符`);
           });
         }
@@ -348,6 +393,11 @@ export class TerminalSession {
     });
 
     this.installZmodem();
+    /*
+     * 窗口重新获得焦点时自动把焦点还给终端。
+     * 解决 Alt+Tab 切回来后必须鼠标点一下才能输入的问题。
+     */
+    this.installWindowFocusRestore();
 
     term.onData((data) => {
       if (this.zsession) return;
@@ -874,12 +924,25 @@ export class TerminalSession {
         } else {
           this.writeLine('\x1b[1;31m[sz] 下载失败\x1b[0m');
         }
-      } catch (err) {
-        const msg = err && err.message ? err.message : String(err);
-        this.writeLine('\x1b[1;31m[sz] ' + msg + '\x1b[0m');
+        } catch (err) {
+          const msg = err && err.message ? err.message : String(err);
+          this.writeLine('\x1b[1;31m[sz] ' + msg + '\x1b[0m');
+        }
       }
+
+      /*
+       * 全部下载完补一个回车，让 shell 回到新的一行提示符。
+       *
+       * 降级路径不涉及 ZMODEM 协议，远端 shell 一直是空闲的，
+       * 所以可以直接发 —— 但也要延迟一点，等上面几行
+       * writeLine 的内容先渲染完，否则回车会把光标
+       * 打到提示文字中间。
+       */
+      setTimeout(() => {
+        if (this.disposed) return;
+        this.send({ type: 'input', data: '\r' });
+      }, 150);
     }
-  }
 
   /*
    * rz 的降级实现：上传文件到远端当前目录。
@@ -1665,7 +1728,33 @@ export class TerminalSession {
         this._notify(res && res.canceled ? '已取消保存' : '保存失败');
         return;
       }
-      this._notify('已保存 ' + name + ' -> ' + res.path + '（' + res.bytes + ' 字节）');
+      /*
+       * 在终端里留一行下载记录，而不是只弹 toast。
+       *
+       * 为什么：toast 3 秒就消失，用户回头想找"刚才存到哪了"
+       * 就找不到了。终端里留一行可以往上翻。
+       * 同时避免刷屏：格式固定、单行、颜色低调。
+       */
+      this.writeLine(
+        '\x1b[2m[已保存] ' + res.path + '（' + res.bytes + ' 字节）\x1b[0m'
+      );
+
+      /*
+       * 补一个回车，让 shell 重新画提示符。
+       *
+       * 背景：sz 结束时远端 shell 通常已经回到提示符，
+       * 但如果 lrzsz 因为某些原因没有自动换行（或者我们
+       * 上面刚往终端写了内容把光标留在了行中），
+       * 用户会看到一个"卡住"的画面 —— 光标停在提示符后面
+       * 却没换行，敲字会接在提示符同一行上。
+       *
+       * 延迟 150ms：等 ZMODEM 会话完全收尾（远端把最后的
+       * 协议字节发完），否则这个回车可能被当成协议数据。
+       */
+      setTimeout(() => {
+        if (this.disposed) return;
+        this.send({ type: 'input', data: '\r' });
+      }, 150);
     } catch (err) {
       this._notify('保存失败：' + (err && err.message ? err.message : err));
     }
@@ -1875,6 +1964,173 @@ export class TerminalSession {
      */
     tryFocus();
     [80, 250, 600, 1200].forEach((ms) => setTimeout(tryFocus, ms));
+  }
+
+  /*
+   * 窗口重新获得焦点时，把焦点还给终端。
+   *
+   * 问题：Alt+Tab 切回 MySSH 后，键盘输入没反应，必须用鼠标
+   * 点一下终端才行。原因是 WebView2 在窗口失焦时把 DOM 焦点
+   * 交还给了系统；切回来时焦点落在 document.body，
+   * 而不是 xterm 的隐藏输入框，键盘事件到不了终端。
+   *
+   * 为什么用 _restoreFocus 而不是直接 focus()：
+   *   窗口刚获得焦点的那一瞬间，WebView2 可能还在处理
+   *   WM_ACTIVATE，立即调 focus() 会被覆盖掉。
+   *   _restoreFocus 会在 0/80/250/600/1200ms 各试一次。
+   *
+   * 只在"当前窗格活跃"时才抢焦点：用户可能切到了另一个窗格，
+   * 那个窗格的组件会自己处理，这里不该插手。
+   */
+  installWindowFocusRestore() {
+      if (this._focusRestoreInstalled || typeof window === 'undefined') return;
+      this._focusRestoreInstalled = true;
+
+      /*
+       * 上报「聚焦窗格中心」的屏幕坐标。
+       *
+       * 后端要用它来模拟点击恢复焦点。多窗格时如果点错窗格，
+       * 焦点会跑到别的窗格上，比不恢复还糟 ——
+       * 所以必须让前端告诉后端"该点哪儿"。
+       *
+       * 坐标换算：getBoundingClientRect 给的是 CSS 像素，
+       * Windows 的 SetCursorPos 要物理像素。
+       * devicePixelRatio 是两者的比值，乘一下即可。
+       *
+       * 只取窗格内部靠下的区域（75% 高度处）：
+       *   - 避开右上角的操作按钮（关闭/广播）
+       *   - 避开窗格顶部的会话名标签
+       *   - 那里一定是终端内容区，点击无副作用
+       */
+      const reportClickTarget = () => {
+        if (this.disposed) return;
+        try {
+          const app = window.go && window.go.main && window.go.main.App;
+          if (!app || typeof app.SetClickTarget !== 'function') return;
+
+          const pane =
+            document.querySelector('.pane.focused') ||
+            (this.term && this.term.element ? this.term.element.closest('.pane') : null);
+          if (!pane) return;
+
+          const r = pane.getBoundingClientRect();
+          if (r.width < 20 || r.height < 20) return;
+
+          const dpr = window.devicePixelRatio || 1;
+          const cx = Math.round((r.left + r.width / 2) * dpr);
+          const cy = Math.round((r.top + r.height * 0.75) * dpr);
+          app.SetClickTarget(cx, cy).catch(() => {});
+        } catch {
+          /* ignore */
+        }
+      };
+
+      // 立刻报一次，之后每次焦点变化 / 窗格切换再报
+      reportClickTarget();
+      window.addEventListener('focus', reportClickTarget);
+      window.addEventListener('resize', reportClickTarget);
+      this._reportClickTarget = reportClickTarget;
+
+    const onWindowFocus = () => {
+      if (this.disposed || !this.term) return;
+      /*
+       * 用 requestAnimationFrame 等一帧：让 WebView2 先完成
+       * 它自己的激活流程，否则我们的 focus() 会被它覆盖。
+       */
+      requestAnimationFrame(() => {
+        if (this.disposed || !this.term) return;
+        const isActive = typeof this.callbacks.isActive === 'function'
+          ? this.callbacks.isActive()
+          : true;
+        if (!isActive) return;
+        this._restoreFocus();
+      });
+    };
+
+    window.addEventListener('focus', onWindowFocus);
+
+    /*
+     * 还要监听 visibilitychange：有些情况下窗口切回来
+     * 不会触发 window.focus（比如从最小化恢复），
+     * 但一定会触发 visibilitychange。
+     */
+    const onVisible = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState !== 'visible') return;
+      onWindowFocus();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    /*
+     * 兜底：监听 document 上的 keydown。
+     *
+     * 为什么需要这一层：
+     *   Wails/WebView2 在某些情况下（Alt+Tab 切回、从最小化恢复）
+     *   不会触发 window.focus 事件 —— 这是 WebView2 的行为差异，
+     *   我们控制不了。
+     *   但用户敲键盘时 document 一定能收到 keydown。
+     *   如果这时焦点不在终端里，就把它抢过来，并且
+     *   把这次按键重新送给终端（否则用户的第一下会丢）。
+     */
+    const onDocKeyDown = (event) => {
+      if (this.disposed || !this.term) return;
+      const isActive = typeof this.callbacks.isActive === 'function'
+        ? this.callbacks.isActive()
+        : true;
+      if (!isActive) return;
+
+      const el = this.term.element;
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (el && active && el.contains(active)) return; // 焦点已在终端，不用管
+
+      /*
+       * 焦点不在终端：抢回来。
+       * 不 preventDefault —— 让 xterm 自己处理这次按键，
+       * 这样用户的第一下不会被吞掉。
+       */
+      try {
+        this.term.focus();
+      } catch {
+        /* ignore */
+      }
+    };
+    document.addEventListener('keydown', onDocKeyDown, true);
+
+    /*
+     * 最外层兜底：轮询 document.hasFocus()。
+     *
+     * 为什么连 keydown 兜底都不够：
+     *   用户 Alt+Tab 切回后，第一下按键可能被 WebView2 自己吃掉
+     *   （它要先处理激活），我们的 keydown 监听收不到。
+     *   而 document.hasFocus() 反映的是浏览器层面的事实，
+     *   轮询它不受按键事件是否被吃掉的影响。
+     *
+     * 500ms 一次的轮询开销可以忽略（一次布尔查询），
+     * 换来的是"切回来一定能打字"这个确定性。
+     */
+    let hadFocus = document.hasFocus();
+    this._focusPollTimer = setInterval(() => {
+      if (this.disposed) return;
+      const now = document.hasFocus();
+      if (now && !hadFocus) {
+        // 从"无焦点"变成"有焦点"：把焦点交给终端
+        const isActive = typeof this.callbacks.isActive === 'function'
+          ? this.callbacks.isActive()
+          : true;
+        if (isActive) this._restoreFocus();
+      }
+      hadFocus = now;
+    }, 500);
+
+    this._focusCleanup = () => {
+      window.removeEventListener('focus', onWindowFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('keydown', onDocKeyDown, true);
+      if (this._focusPollTimer) {
+        clearInterval(this._focusPollTimer);
+        this._focusPollTimer = null;
+      }
+    };
   }
 
   write(text) {
@@ -2106,12 +2362,34 @@ export class TerminalSession {
       return;
     }
     writeClipboard(text).then((ok) => {
-      this._notify(ok ? '已复制到剪贴板' : '复制失败：剪贴板不可用');
+      /*
+       * 复制成功时不弹 toast。
+       *
+       * 为什么：toast 虽然 pointer-events:none 不抢焦点，但它会在
+       * 屏幕底部闪一下，打断用户正在看的终端内容。复制是个高频
+       * 无声操作（一天几十次），每次弹提示反而烦。
+       * 失败才提示 —— 那种情况用户需要知道。
+       *
+       * 失败提示保留 toast：用户以为复制成功了、去粘贴发现是空的，
+       * 那种困惑比闪一下更糟。
+       */
+      if (!ok) {
+        this._notify('复制失败：剪贴板不可用');
+        return;
+      }
       /*
        * 复制后清掉选中状态。
        * 否则下次按 Ctrl+C 会又复制一遍同样的内容，看起来像"中断没反应"。
        */
-      if (ok && this.term) this.term.clearSelection();
+      if (this.term) this.term.clearSelection();
+      /*
+       * 把焦点还给终端。
+       *
+       * 复制过程中可能发生过：用户点了别处、WebView2 内部
+       * 因为 clipboard 权限弹了个看不见的提示。焦点一旦离开
+       * xterm，用户接着敲键盘就没反应 —— 表现为"要再点一下"。
+       */
+      this.focus();
     });
   }
 
@@ -2147,10 +2425,21 @@ export class TerminalSession {
   async pasteClipboard() {
     try {
       const text = await navigator.clipboard.readText();
-      if (!text) return;
+      if (!text) {
+        // 剪贴板是空的：给个提示，否则用户以为按键没生效
+        this._notify('剪贴板为空');
+        this.focus();
+        return;
+      }
       if (this.term && !this.disposed) await this.pasteText(text);
     } catch {
       this._notify('粘贴失败：请允许浏览器访问剪贴板，或使用 Ctrl+Shift+V 授权');
+      /*
+       * 失败也要把焦点还回来。
+       * 读剪贴板失败时 WebView2 可能弹过一个权限提示，
+       * 那个提示关掉后焦点不会自动回到 xterm。
+       */
+      this.focus();
     }
   }
 
@@ -2301,6 +2590,52 @@ export class TerminalSession {
    * paths 由调用方给：smartPaste 从剪贴板 CF_HDROP 读到的，
    * 或者菜单里手动弹框选的。不传就自己弹框。
    */
+  /*
+   * 从终端最后一行提示符解析远端当前目录。
+   *
+   * 为什么不在远端执行 pwd：
+   *   exec session 是独立的新连接，它的 pwd 永远是 home，
+   *   拿不到用户在交互式 shell 里 cd 到的位置。
+   *   而终端屏幕上最后一行提示符就写着真实路径。
+   *
+   * 支持两种常见格式：
+   *   y3138@debian13:~/project$
+   *   y3138@debian13:/var/log$
+   * 前者是 home 相对路径（~），后者是绝对路径。
+   *
+   * 解析失败返回空串，后端会退到 /tmp。
+   */
+  parseRemoteCwd() {
+    try {
+      const lines = this.readBottomLines(20);
+      if (!lines || !lines.length) return '';
+
+      // 从下往上找最后一个提示符
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        const line = String(lines[i] || '').trim();
+        if (!line) continue;
+
+        /*
+         * 匹配 <user>@<host>:<path><prompt>
+         * prompt 可能是 $ # % 或 ▸
+         * path 允许 ~ 开头，也允许包含 / 和 .
+         */
+        const m = line.match(/[^\s@]+@[^\s:]+:([~\/][^\s$#%]*)[$#%]/);
+        if (!m) continue;
+
+        let dir = m[1].trim();
+        if (!dir) continue;
+
+        // ~ 展开成 $HOME（远端 shell 会自己处理 ~）
+        // 这里保持原样传回去，后端拼路径时 shell 会展开
+        return dir;
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  }
+
   async uploadFilesToRemote(paths) {
     const app = typeof window !== 'undefined' && window.go && window.go.main && window.go.main.App;
     const dbg = (msg) => {
@@ -2343,9 +2678,34 @@ export class TerminalSession {
     }
 
     this._notify(`正在上传 ${list.length} 个文件…`);
-    let res;
+
+    /*
+     * 上传到"远端当前目录"，不是写死 /tmp。
+     *
+     * 用户的直觉是"我 cd 到哪，文件就传到哪"——
+     * SecureCRT / Xshell 的 rz 也是这个行为。
+     *
+     * 当前目录从终端最后一行提示符里解析：
+     *   y3138@debian13:~/project$
+     *   y3138@debian13:/var/log$
+     * 比在远端执行 pwd 靠谱 —— 独立 exec session 的 pwd
+     * 永远是 home，拿不到用户交互式 shell 里 cd 到的位置。
+     *
+     * 解析不出来时传空串，后端会退到 /tmp。
+     */
+      const cwd = this.parseRemoteCwd();
+      try {
+        if (app && typeof app.WriteDiag === 'function') {
+          // 同时记录屏幕最后几行，看正则为什么没匹配上
+          const lines = this.readBottomLines(6);
+          app.WriteDiag('UPLOAD', 'cwd=' + JSON.stringify(cwd)).catch(() => {});
+        }
+      } catch {
+        /* ignore */
+      }
+      let res;
     try {
-      res = await app.UploadToPane({ paneId: this.paneId, localPaths: list, remoteDir: '/tmp' });
+      res = await app.UploadToPane({ paneId: this.paneId, localPaths: list, remoteDir: cwd });
       dbg('UploadToPane 返回: ' + JSON.stringify(res));
     } catch (err) {
       dbg('UploadToPane 异常: ' + (err && err.message ? err.message : err));

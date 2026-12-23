@@ -78,3 +78,34 @@ func (a *App) GetDebugFlags() map[string]string {
 	}
 	return out
 }
+
+/*
+ * WriteDiag 把诊断信息写到固定文件，绕过 LogFrontend 的所有逻辑。
+ *
+ * 为什么需要它：
+ *   排查过程中发现 LogFrontend 的日志文件有时不生成 ——
+ *   可能是路径判断、权限或时序问题。诊断信息必须"一定能看到"，
+ *   所以这里直接 os.OpenFile 追加写，不做任何路径推导。
+ *
+ * 文件固定在 exe 同目录的 diag.log：
+ *   位置确定、不受用户目录权限影响、方便用户直接找到发给我们。
+ */
+func (a *App) WriteDiag(tag, message string) error {
+	dir := ""
+	if exe, err := os.Executable(); err == nil {
+		dir = filepath.Dir(exe)
+	}
+	if dir == "" {
+		dir = os.TempDir()
+	}
+
+	path := filepath.Join(dir, "diag.log")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	fmt.Fprintf(f, "[%s] %s: %s\n", time.Now().Format("15:04:05.000"), tag, message)
+	return nil
+}
