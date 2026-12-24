@@ -195,29 +195,68 @@ func (a *App) UploadToPane(p map[string]interface{}) (interface{}, error) {
 
 	results := make([]map[string]interface{}, 0, len(localPaths))
 
-	for _, local := range localPaths {
+	/*
+	 * 多文件并发上传。
+	 *
+	 * SFTP 协议支持在同一连接上并发多个 channel，串行传多个文件跑不满带宽。
+	 * 3 路并发在大多数链路上已接近上限，再多会因为远端磁盘/网络排队而变慢。
+	 *
+	 * 复用同一个 sftp.Client：每次 uploadOneFileSFTP 都新建 client 的话，
+	 * 会额外开 N 个子系统 channel 做同样的初始化。
+	 */
+	const uploadConcurrency = 3
+	sftpClient, sftpErr := pane.SFTP()
+
+	type uploadResult struct {
+		idx     int
+		info    map[string]interface{}
+		written int64
+		err     error
+	}
+	sem := make(chan struct{}, uploadConcurrency)
+	out := make(chan uploadResult, len(localPaths))
+
+	for i, local := range localPaths {
 		info := map[string]interface{}{"local": local}
 		name := filepath.Base(local)
 		info["name"] = name
-
 		// 先算一个不重名的远端路径
-		remote := remoteDir + "/" + name
-		info["remote"] = remote
+		info["remote"] = remoteDir + "/" + name
 
-		written, err := uploadOneFileSFTP(pane, local, remote)
-		if err != nil {
-			// SFTP 不可用（服务器没开 subsystem、权限问题等）时回落到 exec。
-			written, err = uploadOneFile(pane, local, remote)
+		go func(idx int, local, remote string, info map[string]interface{}) {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			var written int64
+			var err error
+			if sftpErr == nil && sftpClient != nil {
+				written, err = uploadWithClient(sftpClient, local, remote)
+			} else {
+				// SFTP 不可用时回落 exec+cat
+				written, err = uploadOneFile(pane, local, remote)
+			}
+			out <- uploadResult{idx: idx, info: info, written: written, err: err}
+		}(i, local, remoteDir+"/"+name, info)
+	}
+
+	// 按原顺序收结果，保证返回顺序和输入一致。
+	collected := make([]uploadResult, len(localPaths))
+	for range localPaths {
+		r := <-out
+		collected[r.idx] = r
+	}
+	if sftpClient != nil {
+		_ = sftpClient.Close()
+	}
+
+	for _, r := range collected {
+		if r.err != nil {
+			r.info["ok"] = false
+			r.info["error"] = r.err.Error()
+		} else {
+			r.info["ok"] = true
+			r.info["bytes"] = r.written
 		}
-		if err != nil {
-			info["ok"] = false
-			info["error"] = err.Error()
-			results = append(results, info)
-			continue
-		}
-		info["ok"] = true
-		info["bytes"] = written
-		results = append(results, info)
+		results = append(results, r.info)
 	}
 
 	return map[string]interface{}{"uploaded": results}, nil
@@ -351,6 +390,22 @@ type sftpRunner interface {
  * 返回错误时调用方会回落到 exec 版本，所以这里不必做兜底。
  */
 func uploadOneFileSFTP(pane sftpRunner, local, remote string) (int64, error) {
+	client, err := pane.SFTP()
+	if err != nil {
+		return 0, fmt.Errorf("打开 SFTP 失败: %w", err)
+	}
+	defer client.Close()
+	return uploadWithClient(client, local, remote)
+}
+
+/*
+ * uploadWithClient 用已有的 SFTP client 传一个文件。
+ *
+ * 拆出来是为了让多文件上传复用同一个 client：
+ * 每次新建 client 都要额外开一个子系统 channel 做初始化，
+ * 并发上传时这些开销会叠加。
+ */
+func uploadWithClient(client *sftp.Client, local, remote string) (int64, error) {
 	f, err := os.Open(local)
 	if err != nil {
 		return 0, fmt.Errorf("打开本地文件失败: %w", err)
@@ -364,12 +419,6 @@ func uploadOneFileSFTP(pane sftpRunner, local, remote string) (int64, error) {
 	if info.IsDir() {
 		return 0, fmt.Errorf("%s 是目录，暂不支持", local)
 	}
-
-	client, err := pane.SFTP()
-	if err != nil {
-		return 0, fmt.Errorf("打开 SFTP 失败: %w", err)
-	}
-	defer client.Close()
 
 	// SFTP 的路径分隔符统一用 /，path 包按 POSIX 规则处理，和远端一致。
 	if dir := pathpkg.Dir(remote); dir != "" && dir != "/" && dir != "." {

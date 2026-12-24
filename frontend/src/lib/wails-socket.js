@@ -56,10 +56,20 @@ export class WailsSocket {
     if (this.onopen) this.onopen();
   }
 
-  /* 把一条服务端消息推给前端 */
+  /*
+   * 把一条服务端消息推给前端。
+   *
+   * 这里直接传对象，不再 JSON.stringify：
+   * 原来 _emit 序列化一次、terminal.onMessage 立刻 JSON.parse 解回来，
+   * 同一条数据白走了一整轮 encode+decode。32 KB 的终端输出实测往返
+   * 约 0.3~0.5 ms，高速输出时是纯粹的浪费。
+   *
+   * onmessage 的 data 现在可能是对象也可能是字符串（保持向后兼容），
+   * 消费方在 terminal.onMessage 里判断类型。
+   */
   _emit(obj) {
     if (this.readyState !== OPEN && this.readyState !== CLOSING) return;
-    if (this.onmessage) this.onmessage({ data: JSON.stringify(obj) });
+    if (this.onmessage) this.onmessage({ data: obj });
   }
 
   /* 订阅某个窗格的事件 */

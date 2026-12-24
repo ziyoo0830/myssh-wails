@@ -9,6 +9,7 @@ package ssh
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -191,3 +192,103 @@ func min(a, b int) int {
 
 // 确保 time 被使用（合并窗口常量引用）。
 var _ = time.Millisecond
+
+/*
+ * TestTrimLockedShrinksCapacity 验证淘汰后底层数组真正缩容。
+ *
+ * 原来用 p.buffer = p.buffer[1:] 只挪切片头，cap 永远停在历史峰值。
+ */
+func TestTrimLockedShrinksCapacity(t *testing.T) {
+	p := &Pane{id: "t", status: StatusConnected}
+	// 先塞 100 块建立大容量
+	for i := 0; i < 100; i++ {
+		p.buffer = append(p.buffer, bufferChunk{seq: uint64(i), data: make([]byte, 1024)})
+		p.bytes += 1024
+	}
+	peakCap := cap(p.buffer)
+
+	// 压到只留 10 块
+	p.trimLocked(10 * 1024)
+
+	if p.bytes > 10*1024 {
+		t.Errorf("trimLocked 后仍有 %d 字节，超过上限 %d", p.bytes, 10*1024)
+	}
+	if len(p.buffer) != 10 {
+		t.Errorf("trimLocked 后剩 %d 块，期望 10", len(p.buffer))
+	}
+	if cap(p.buffer) >= peakCap {
+		t.Errorf("容量没有缩：峰值 %d，现在 %d", peakCap, cap(p.buffer))
+	}
+	// 最新的块必须保留（seq 99）
+	if p.buffer[len(p.buffer)-1].seq != 99 {
+		t.Errorf("最新块丢了：末尾 seq=%d，期望 99", p.buffer[len(p.buffer)-1].seq)
+	}
+}
+
+/*
+ * TestReadTailLines 验证 Read 只切尾部 n 行，且行数正确。
+ */
+func TestReadTailLines(t *testing.T) {
+	p := &Pane{id: "t", status: StatusConnected}
+	// 500 行，每行 "L0000\n" 这种
+	var all []byte
+	for i := 0; i < 500; i++ {
+		line := "L" + itoa(i) + "\n"
+		all = append(all, line...)
+	}
+	p.buffer = append(p.buffer, bufferChunk{seq: 1, data: all})
+	p.bytes = int64(len(all))
+
+	got := p.Read(10)
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(lines) != 10 {
+		t.Errorf("Read(10) 返回 %d 行，期望 10：%q", len(lines), got)
+	}
+	// 最后一行必须是 L499
+	if lines[len(lines)-1] != "L499" {
+		t.Errorf("最后一行是 %q，期望 L499", lines[len(lines)-1])
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
+/*
+ * TestEnforceTotalSnapshot 验证全局淘汰按总额度生效。
+ *
+ * 用多个窗格塞满额度，断言淘汰后总量回到上限内。
+ */
+func TestEnforceTotalSnapshot(t *testing.T) {
+	m := NewManager(ManagerOptions{MaxTotalBufferBytes: 10 * 1024})
+	// 3 个窗格各 8KB，总共 24KB，超过 10KB 上限
+	for i := 0; i < 3; i++ {
+		p := &Pane{id: "p" + itoa(i), manager: m, status: StatusConnected}
+		for j := 0; j < 8; j++ {
+			p.buffer = append(p.buffer, bufferChunk{seq: uint64(j), data: make([]byte, 1024)})
+			p.bytes += 1024
+		}
+		m.panes[p.id] = p
+	}
+
+	m.enforceTotal()
+
+	total := m.TotalBufferBytes()
+	if total > 10*1024 {
+		t.Errorf("淘汰后总量 %d 仍超上限 10240", total)
+	}
+	// 每个窗格至少保留最新一块
+	for id, p := range m.panes {
+		if len(p.buffer) == 0 {
+			t.Errorf("窗格 %s 的缓冲被清空（应至少保留最新一块）", id)
+		}
+	}
+}

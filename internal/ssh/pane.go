@@ -449,25 +449,49 @@ func (m *Manager) enforceTotal() int {
 	for _, p := range m.panes {
 		panes = append(panes, p)
 	}
-	total := m.totalBytesLocked()
+	/*
+	 * 先快照每个窗格的字节数，之后每轮淘汰只在这个快照上扣减。
+	 *
+	 * 原来每丢一块都要重新扫全部窗格调 bufferStat（各拿一次 Pane.mu），
+	 * 32 个窗格 × 要丢 N 块就是 32N 次加锁 + 全表扫描。
+	 * 快照之后每轮只做一次 O(窗格数) 的比较，不再碰 Pane.mu。
+	 */
+	type snap struct {
+		pane   *Pane
+		bytes  int64
+		chunks int
+	}
+	snaps := make([]snap, 0, len(panes))
+	total := int64(0)
+	for _, p := range panes {
+		b, n := p.bufferStat()
+		snaps = append(snaps, snap{pane: p, bytes: b, chunks: n})
+		total += b
+	}
 	dropped := 0
 	// guard 防止极端情况下的死循环（例如字节数统计出错）。
 	for guard := 0; total > m.maxTotal && guard < 100000; guard++ {
-		var largest *Pane
-		var largestBytes int64
-		for _, p := range panes {
-			b, n := p.bufferStat()
-			if n <= 1 {
+		best := -1
+		for i := range snaps {
+			if snaps[i].chunks <= 1 {
 				continue // 只剩最新一块的窗格不再淘汰
 			}
-			if b > largestBytes {
-				largest, largestBytes = p, b
+			if best < 0 || snaps[i].bytes > snaps[best].bytes {
+				best = i
 			}
 		}
-		if largest == nil {
+		if best < 0 {
 			break
 		}
-		total -= largest.dropOldest()
+		freed := snaps[best].pane.dropOldest()
+		if freed == 0 {
+			// 窗格实际已经没得丢了（快照与真实状态不一致），跳过它。
+			snaps[best].chunks = 1
+			continue
+		}
+		snaps[best].bytes -= freed
+		snaps[best].chunks--
+		total -= freed
 		dropped++
 	}
 	return dropped
@@ -835,19 +859,41 @@ func (p *Pane) appendOutput(chunk []byte) {
 
 // trimLocked 把单窗格缓冲压回 maxBytes，丢弃最旧的块。
 // 至少保留最新一块：丢掉正在显示的输出比暂时超一点额度更糟。
+//
+// 用 copy + 重新切片而不是 p.buffer[1:]：后者只是把切片头往前挪，
+// 底层数组永远不缩容，容量会一直停在历史峰值。曾经冲到 10 MB
+// （重连/回放时）的窗格会一直挂着那 10 MB。
 func (p *Pane) trimLocked(maxBytes int64) int {
-	dropped := 0
-	for p.bytes > maxBytes && len(p.buffer) > 1 {
-		oldest := p.buffer[0]
-		p.buffer[0] = bufferChunk{}
-		p.buffer = p.buffer[1:]
-		p.bytes -= int64(len(oldest.data))
-		dropped++
+	if p.bytes <= maxBytes || len(p.buffer) <= 1 {
+		return 0
 	}
+	// 先算要丢几块，再一次性搬移，避免逐块 copy。
+	drop, bytes := 0, p.bytes
+	for bytes > maxBytes && drop < len(p.buffer)-1 {
+		bytes -= int64(len(p.buffer[drop].data))
+		drop++
+	}
+	if drop == 0 {
+		return 0
+	}
+	for i := 0; i < drop; i++ {
+		p.buffer[i] = bufferChunk{}
+	}
+	// 把剩余块搬到数组开头。注意 p.buffer[:n] 不改变 cap，
+	// Go 的切片缩长度不缩容量，要真正缩容必须新建数组。
+	n := copy(p.buffer, p.buffer[drop:])
+	if n < cap(p.buffer) {
+		shrunk := make([]bufferChunk, n)
+		copy(shrunk, p.buffer[:n])
+		p.buffer = shrunk
+	} else {
+		p.buffer = p.buffer[:n]
+	}
+	p.bytes = bytes
 	if p.bytes < 0 {
 		p.bytes = 0
 	}
-	return dropped
+	return drop
 }
 
 // dropOldest 丢弃最旧的一块并返回释放的字节数。
@@ -857,10 +903,11 @@ func (p *Pane) dropOldest() int64 {
 	if len(p.buffer) <= 1 {
 		return 0
 	}
-	oldest := p.buffer[0]
+	size := int64(len(p.buffer[0].data))
 	p.buffer[0] = bufferChunk{}
-	p.buffer = p.buffer[1:]
-	size := int64(len(oldest.data))
+	n := copy(p.buffer, p.buffer[1:])
+	p.buffer[n] = bufferChunk{}
+	p.buffer = p.buffer[:n]
 	p.bytes -= size
 	if p.bytes < 0 {
 		p.bytes = 0
@@ -1248,12 +1295,34 @@ func (p *Pane) Read(lines int) string {
 	// 截断可能落在多字节字符中间，先回退到 UTF-8 边界再转字符串。
 	joined = trimToUTF8Start(joined)
 
-	plain := stripAnsi(string(joined))
-	rows := strings.Split(strings.ReplaceAll(plain, "\r\n", "\n"), "\n")
-	if len(rows) > n {
-		rows = rows[len(rows)-n:]
+	/*
+	 * 只切需要的尾部行，不 Split 整个缓冲。
+	 *
+	 * 64 KB 的缓冲 strings.Split 会切出几千个字符串再丢掉大半，
+	 * 白白分配几千个对象。从尾部往前数 n 个换行符定位起点即可。
+	 *
+	 * 注意必须先 stripAnsi 再切行：转义序列会打乱行数估算，
+	 * 且 ReadPaneHistory 的输出是给代理读的，必须是纯文本。
+	 */
+	plain := strings.ReplaceAll(stripAnsi(string(joined)), "\r\n", "\n")
+	/*
+	 * 要取最后 n 行，需要找到倒数第 n 个换行符之前的那个换行符。
+	 * 从末尾往前数 n 个换行符后，start 停在第 n 个上；
+	 * 跳过一个才能让剩下的正好是 n 行（末行结尾可能没有换行符）。
+	 */
+	start := len(plain)
+	for i := 0; i <= n && start > 0; i++ {
+		idx := strings.LastIndexByte(plain[:start], '\n')
+		if idx < 0 {
+			start = 0
+			break
+		}
+		start = idx
 	}
-	return strings.Join(rows, "\n")
+	if start < len(plain) && plain[start] == '\n' {
+		start++
+	}
+	return plain[start:]
 }
 
 // trimToUTF8Start 去掉开头不完整的 UTF-8 序列（最多 3 个字节）。

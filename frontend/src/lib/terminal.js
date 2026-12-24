@@ -1071,11 +1071,28 @@ export class TerminalSession {
 
   onMessage(raw) {
     if (this.disposed) return;
-    let msg;
-    try {
-      msg = JSON.parse(typeof raw === 'string' ? raw : String(raw));
-    } catch {
-      return;
+    /*
+     * raw 可能是对象（WailsSocket 直接传的，见 wails-socket.js 的 _emit）
+     * 也可能是字符串（真正的 WebSocket、以及 Electron 版共用同一份代码）。
+     * 对象就直接用，避免多走一轮 JSON.parse。
+     */
+    let msg = raw;
+    if (typeof raw === 'string') {
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        return;
+      }
+    } else if (raw && typeof raw.data !== 'undefined') {
+      // WebSocket 事件对象形态（{data: ...}）
+      msg = raw.data;
+      if (typeof msg === 'string') {
+        try {
+          msg = JSON.parse(msg);
+        } catch {
+          return;
+        }
+      }
     }
     if (!msg || typeof msg.type !== 'string') return;
 
@@ -1319,7 +1336,8 @@ export class TerminalSession {
       }
     }
     if (msg.replay) {
-      this.write(this.decoder.decode(bytes, { stream: true }));
+      // 回放是纯历史文本，直接交给 xterm 解码（它内部处理 UTF-8）。
+      this.write(bytes);
       return;
     }
 
@@ -1355,8 +1373,8 @@ export class TerminalSession {
       return;
     }
 
-    // 没有 zmodem.js（加载失败）：全部当普通输出
-    this.write(this.decoder.decode(bytes, { stream: true }));
+    // 没有 zmodem.js（加载失败）：全部当普通输出，直接交给 xterm 解码
+    this.write(bytes);
     this.replayPending = false;
   }
 
@@ -2208,7 +2226,24 @@ export class TerminalSession {
 
   write(text) {
     if (!text || this.disposed || !this.term) return;
-    // 兜底：xterm 只接受字符串，传对象进去会抛解析错误
+    /*
+     * 直接透传 Uint8Array 给 xterm：它内部自己走 UTF-8 解码，
+     * 还能正确处理被切在块边界的多字节字符。
+     *
+     * 原来统一转字符串再 write，有两个问题：
+     *   1. 多一次 TextDecoder.decode + 一次字符串分配
+     *   2. {stream: true} 的 decoder 是有状态的，如果某块被 ZMODEM 分支
+     *      吞掉，残留状态会污染后续解码
+     * xterm 5.5 的 write 签名是 `string | Uint8Array`，见 typings/xterm.d.ts。
+     */
+    if (text instanceof Uint8Array) {
+      try {
+        this.term.write(text);
+      } catch {
+        /* terminal disposed */
+      }
+      return;
+    }
     const chunk = typeof text === 'string' ? text : String(text);
     try {
       this.term.write(chunk);
