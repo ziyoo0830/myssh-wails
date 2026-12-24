@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { CanvasAddon } from '@xterm/addon-canvas';
-import { themeOf } from './themes.js';
+import { themeOf, TUI_PALETTES } from './themes.js';
 import {
   getState,
   getTerminal,
@@ -222,7 +222,7 @@ export class TerminalSession {
        */
       scrollback: Number(session.scrollback) || defaultScrollback(),
       // TUI 皮肤下用绿字黑底，其它皮肤用会话自己的配色（默认 Traditional）
-      theme: themeOf(this.schemeName()),
+      theme: this._initialTheme(),
       allowProposedApi: true,
       macOptionIsMeta: true,
       rightClickSelectsWord: false,
@@ -276,11 +276,30 @@ export class TerminalSession {
         return false; // 不把 \x03 发给远端
       }
 
+      /*
+       * Alt 系列应用级快捷键必须在这里拦下，否则 xterm 会把它们
+       * 转成 ESC 前缀序列发给远端 shell。
+       *
+       * 症状：终端里按 Alt+T 没反应（背景色不变），
+       * 因为按键变成了 "\x1bt" 进了 shell。
+       * 首页（欢迎页）没有 xterm，所以那里正常。
+       *
+       * 返回 false = xterm 不处理这次按键；
+       * 事件继续冒泡到 document，由 shortcuts.js 的全局处理器接手。
+       */
       if (!event.altKey || event.ctrlKey || event.metaKey) return true;
-      if (!/^Digit[1-9]$/.test(event.code)) return true;
-      const index = Number(event.code.slice(5));
-      if (typeof this.onAltDigit === 'function') this.onAltDigit(index);
-      return false;
+
+      // Alt+数字：切窗格（xterm 层自己处理）
+      if (/^Digit[1-9]$/.test(event.code)) {
+        const index = Number(event.code.slice(5));
+        if (typeof this.onAltDigit === 'function') this.onAltDigit(index);
+        return false;
+      }
+
+      // Alt+T / Alt+H：交给 shortcuts.js 的全局处理器
+      if (event.code === 'KeyT' || event.code === 'KeyH') return false;
+
+      return true;
     });
 
     // Ctrl + 滚轮：调整当前终端字号并自动重排
@@ -1191,17 +1210,71 @@ export class TerminalSession {
     this.send({ type: 'input', data: "export PS1='[\\u@\\h \\W]\\$ '\r" });
   }
 
-  /** 当前终端配色：TUI 皮肤固定绿字黑底，其它皮肤用会话自己的配色 */
+  /**
+   * 终端创建时的初始配色。
+   *
+   * 和 applyScheme() 用同一套判断：
+   *   TUI 主题 → TUI_PALETTES[窗格配色或全局配色]
+   *   其它主题 → COLOR_SCHEMES[会话配色]
+   *
+   * 抽成独立方法是因为构造 term 时 this.term 还不存在，
+   * 没法调用 applyScheme()（它依赖 this.term）。
+   */
+  _initialTheme() {
+    const settings = getState().settings || {};
+    const name = this.schemeName();
+    if (settings.theme === 'tui') {
+      return TUI_PALETTES[name] || TUI_PALETTES.green;
+    }
+    return themeOf(name);
+  }
+
+  /**
+   * 当前终端配色。
+   *
+   * 优先级（从高到低）：
+   *   1. 窗格自己设的 tuiScheme —— 用户在这个窗格里手动选过
+   *   2. 全局 tuiScheme 设置 —— 跟随界面主题的配色
+   *   3. 会话的 colorScheme —— 非 TUI 主题下用它
+   *
+   * 为什么窗格级优先：
+   *   同一个窗口里开两个会话（比如一台测试机、一台生产机），
+   *   用户希望一眼能区分 —— 生产机设成红色系、测试机绿色系。
+   *   全局设置做不到这个。
+   */
   schemeName() {
     const settings = getState().settings || {};
-    if (settings.theme === 'tui') return 'tui';
+
+    if (settings.theme === 'tui') {
+      /*
+       * TUI 主题下：窗格配色 > 全局配色 > green。
+       * 返回的是调色板键名，供 paletteOf() 查表。
+       */
+      const paneScheme = this.session.tuiScheme;
+      if (paneScheme) return paneScheme;
+      return settings.tuiScheme || 'green';
+    }
+
     return this.session.colorScheme || 'traditional';
   }
 
-  /** 切皮肤时立即刷新配色（xterm 支持运行时改 theme） */
+  /**
+   * 切皮肤时立即刷新配色（xterm 支持运行时改 theme）。
+   *
+   * 两条查表路径：
+   *   TUI 主题 → TUI_PALETTES[scheme]（每种配色一套 16 色）
+   *   其它主题 → COLOR_SCHEMES[scheme].theme（会话自己的配色）
+   */
   applyScheme() {
     if (!this.term) return;
-    this.term.options.theme = themeOf(this.schemeName());
+    const name = this.schemeName();
+    const settings = getState().settings || {};
+
+    if (settings.theme === 'tui') {
+      this.term.options.theme = TUI_PALETTES[name] || TUI_PALETTES.green;
+    } else {
+      this.term.options.theme = themeOf(name);
+    }
   }
 
   handleStatus(msg) {

@@ -13,7 +13,7 @@ import {
     toggleBroadcastTarget,
     unregisterTerminal,
     useApp,
-    updatePane,
+      updatePane,
   } from '../store.js';
 import Icon from './Icon.jsx';
 import { paneOrder } from '../store.js';
@@ -42,16 +42,28 @@ export default function TerminalPane({ tab, pane, active }) {
   const [findOpen, setFindOpen] = useState(false);
   const isTui = Boolean(app.settings && app.settings.theme === 'tui');
   /*
+   * 全局 TUI 配色。窗格级配色存在 session 上（改它时 setPaneScheme
+   * 会直接调 applyScheme 重绘），但全局配色变化只改 settings，
+   * 必须靠这个依赖把 effect 重新跑一遍。
+   */
+  const globalScheme = app.settings && app.settings.tuiScheme;
+  /*
    * 以前这里有个每秒 setNow 的定时器，用来刷新右上角的状态时长。
    * 但它会让整个 TerminalPane 每秒重渲染一次 —— 终端窗格本身很重，
    * 有 SSH 任务在跑时白烧 CPU。现在状态只用图标表示，不需要秒级刷新，删掉。
    */
 
-  /* 切换皮肤时终端配色跟着变（TUI = 绿字黑底） */
+  /*
+   * 切换皮肤或换全局配色时，终端配色跟着变。
+   *
+   * 依赖里必须带 globalScheme：只依赖 isTui 的话，
+   * 用户在设置里换了配色（theme 仍是 'tui'，isTui 没变），
+   * effect 不会重跑，终端还是旧颜色 —— 表现为"换了没反应"。
+   */
   useEffect(() => {
     const session = sessionRef.current;
     if (session && typeof session.applyScheme === 'function') session.applyScheme();
-  }, [isTui]);
+  }, [isTui, globalScheme]);
 
   useEffect(() => {
     activeRef.current = active;
@@ -301,7 +313,7 @@ export default function TerminalPane({ tab, pane, active }) {
             { label: '粘贴', icon: 'paste', action: () => sessionRef.current && sessionRef.current.pasteClipboard() },
             // 把选中的内容直接复制并粘贴（一步完成）
             { label: '复制粘贴', icon: 'copy', action: () => sessionRef.current && sessionRef.current.copyAndPaste() },
-            { sep: true },
+            
             { label: '关闭窗格', icon: 'close', action: () => closePane(pane.id) },
           ],
           event.clientX,

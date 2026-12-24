@@ -28,10 +28,10 @@ import './tui.css';
       applyPerformanceMode(perf);
     }, [perf]);
     useEffect(() => {
-    applyTheme(theme);
+    applyTheme(theme, s.settings.tuiScheme);
     if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return undefined;
     const query = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => applyTheme('system');
+    const onChange = () => applyTheme('system', s.settings.tuiScheme);
     if (typeof query.addEventListener === 'function') {
       query.addEventListener('change', onChange);
       return () => query.removeEventListener('change', onChange);

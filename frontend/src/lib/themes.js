@@ -190,6 +190,140 @@ export function schemeOptions() {
   return Object.entries(COLOR_SCHEMES).map(([id, s]) => ({ value: id, label: s.label }));
 }
 
+/*
+ * TUI 配色的终端调色板。
+ *
+ * 为什么不能复用 COLOR_SCHEMES：
+ *   终端区域是 xterm 的 canvas 渲染，颜色来自 term.options.theme，
+ *   完全不受 CSS 变量控制。界面换了配色，终端还是老颜色。
+ *   所以每种界面配色都要有一份对应的 16 色 ANSI 调色板。
+ *
+ * 设计原则：背景/前景跟着界面配色走，保证视觉统一；
+ * 8 种基本色保持可辨识（红是红、绿是绿），
+ * 否则用户看不出命令输出的错误/成功提示。
+ */
+export const TUI_PALETTES = {
+  green: {
+    background: '#000000',
+    foreground: '#33ff66',
+    cursor: '#ff4444',
+    cursorAccent: '#000000',
+    selectionBackground: '#115522',
+    black: '#000000',
+    red: '#ff5f5f',
+    green: '#33ff66',
+    yellow: '#e5e510',
+    blue: '#5fafff',
+    magenta: '#d670d6',
+    cyan: '#29b8db',
+    white: '#c9d6c4',
+    brightBlack: '#5f6f5f',
+    brightRed: '#ff8787',
+    brightGreen: '#66ff99',
+    brightYellow: '#f5f543',
+    brightBlue: '#79c0ff',
+    brightMagenta: '#ff9ee0',
+    brightCyan: '#5fe0e0',
+    brightWhite: '#ffffff',
+  },
+
+  amber: {
+    background: '#0c0a06',
+    foreground: '#ffb86c',
+    cursor: '#ffd09a',
+    cursorAccent: '#0c0a06',
+    selectionBackground: '#3a2d18',
+    black: '#0c0a06',
+    red: '#ff6b5f',
+    green: '#a8c46a',
+    yellow: '#ffb86c',
+    blue: '#7ba7c9',
+    magenta: '#c98fc9',
+    cyan: '#6fc4c4',
+    white: '#d6cbb4',
+    brightBlack: '#806f4f',
+    brightRed: '#ff9a8f',
+    brightGreen: '#c8e08a',
+    brightYellow: '#ffd09a',
+    brightBlue: '#9cc4e0',
+    brightMagenta: '#e0b0e0',
+    brightCyan: '#90e0e0',
+    brightWhite: '#f5ecd8',
+  },
+
+  cyan: {
+    background: '#060a0c',
+    foreground: '#79d0ff',
+    cursor: '#9fe0ff',
+    cursorAccent: '#060a0c',
+    selectionBackground: '#14343f',
+    black: '#060a0c',
+    red: '#ff6b6b',
+    green: '#5fd68a',
+    yellow: '#e8c65f',
+    blue: '#79d0ff',
+    magenta: '#c99fff',
+    cyan: '#5fe0e0',
+    white: '#b4d6d6',
+    brightBlack: '#4f8080',
+    brightRed: '#ff9a9a',
+    brightGreen: '#8ae0aa',
+    brightYellow: '#f5dc8f',
+    brightBlue: '#9fe0ff',
+    brightMagenta: '#e0c4ff',
+    brightCyan: '#90f0f0',
+    brightWhite: '#e0f5f5',
+  },
+
+  gray: {
+    background: '#0a0a0a',
+    foreground: '#d4d4d4',
+    cursor: '#ffffff',
+    cursorAccent: '#0a0a0a',
+    selectionBackground: '#333333',
+    black: '#0a0a0a',
+    red: '#ff6b6b',
+    green: '#7ee787',
+    yellow: '#e3b341',
+    blue: '#79c0ff',
+    magenta: '#d2a8ff',
+    cyan: '#56d4dd',
+    white: '#d4d4d4',
+    brightBlack: '#6e6e6e',
+    brightRed: '#ff9a9a',
+    brightGreen: '#a0f0a8',
+    brightYellow: '#f5d67f',
+    brightBlue: '#9fd0ff',
+    brightMagenta: '#e5c8ff',
+    brightCyan: '#8ae8ef',
+    brightWhite: '#ffffff',
+  },
+
+  macos: {
+    background: '#1c1c1e',
+    foreground: '#f5f5f7',
+    cursor: '#0a84ff',
+    cursorAccent: '#1c1c1e',
+    selectionBackground: '#0a84ff55',
+    black: '#1c1c1e',
+    red: '#ff453a',
+    green: '#30d158',
+    yellow: '#ffd60a',
+    blue: '#0a84ff',
+    magenta: '#bf5af2',
+    cyan: '#64d2ff',
+    white: '#f5f5f7',
+    brightBlack: '#8e8e93',
+    brightRed: '#ff6961',
+    brightGreen: '#4ae17a',
+    brightYellow: '#ffe14a',
+    brightBlue: '#409cff',
+    brightMagenta: '#d68aff',
+    brightCyan: '#8ae0ff',
+    brightWhite: '#ffffff',
+  },
+};
+
 export function themeOf(id) {
   return (COLOR_SCHEMES[id] || COLOR_SCHEMES.traditional).theme;
 }

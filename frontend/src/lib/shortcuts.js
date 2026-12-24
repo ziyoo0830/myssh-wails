@@ -1,12 +1,15 @@
 import { useEffect } from 'react';
 import {
-  getState,
-  getTerminal,
-  activateTab,
-  activatePane,
-  paneOrder,
-  toggleMenuCollapsed,
-} from '../store.js';
+    getState,
+    getTerminal,
+    activateTab,
+    activatePane,
+    paneOrder,
+    toggleMenuCollapsed,
+    cycleTuiScheme,
+    cyclePaneScheme,
+    toast,
+  } from '../store.js';
 import { runAction } from './menu-actions.js';
 
 function isTypingTarget(target) {
@@ -60,17 +63,56 @@ export function handleShortcut(event) {
   }
 
   /*
-   * Alt+F1：使用说明。
+   * Alt+H：使用说明。
    *
-   * 为什么不用裸 F1：F1 在很多终端程序里是"帮助"的默认键，
-   * 会被 xterm 发给远端程序（比如 vim 的 :help、htop 的帮助页）。
-   * 加 Alt 前缀就不会和远端程序的按键冲突。
+   * 为什么用 Alt+H 而不是 F1：
+   *   1. F1 常被别的软件（截图工具、输入法、IDE）抢注，按了可能没反应
+   *   2. F1 在 vim / htop 等终端程序里是"帮助"键，会被 xterm 发给远端
+   *   H 是 Help 的首字母，好记，而且加 Alt 前缀不会和终端里的按键冲突。
    */
-  if (event.altKey && event.key === 'F1') {
+  if (event.altKey && !ctrl0(event) && event.code === 'KeyH') {
     event.preventDefault();
-    // 拦住：否则 xterm 会把 Alt+F1 转成 ESC 序列发给远端
+    // 拦住：否则 xterm 会把 Alt+H 转成 ESC 序列发给远端
     event.stopPropagation();
     runAction('help');
+    return;
+  }
+
+  /*
+  * Alt+T：循环切换 TUI 配色。
+  *
+  * 为什么用 Alt+T：T 是 Theme 的首字母，好记；
+  * 加 Alt 前缀是为了不和终端里的 Ctrl+T / 裸 T 冲突。
+  */
+  if (event.altKey && !ctrl0(event) && event.code === 'KeyT') {
+    event.preventDefault();
+    event.stopPropagation();
+    /*
+     * 只改当前窗格，不改全局。
+     *
+     * 多窗格时如果改全局，所有窗格一起变 ——
+     * 用户就没法用颜色区分"测试机 / 生产机"了。
+     *
+     * 没有聚焦窗格（比如在欢迎页）时退回全局切换，
+     * 这样首页按 Alt+T 仍然有反馈。
+     */
+    const term = getTerminal();
+    const labelOf = (id) =>
+      ({
+        green: '绿色磷光',
+        amber: '琥珀色',
+        cyan: '青白色',
+        gray: '灰白',
+        macos: 'macOS',
+      })[id] || id;
+
+    if (term && term.paneId) {
+      const scheme = cyclePaneScheme(term);
+      toast('窗格配色:' + labelOf(scheme));
+    } else {
+      const scheme = cycleTuiScheme();
+      toast('TUI 配色：' + labelOf(scheme));
+    }
     return;
   }
 
@@ -199,6 +241,11 @@ export function handleShortcut(event) {
     event.preventDefault();
     runAction('font-smaller');
   }
+}
+
+/* Alt+T 分支在 ctrl 定义之前，用一个独立的判断函数。 */
+function ctrl0(event) {
+  return event.ctrlKey || event.metaKey;
 }
 
 export function useShortcuts() {

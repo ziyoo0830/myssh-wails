@@ -26,8 +26,14 @@ function app() {
 const ROUTES = {
   /* ---------- 会话管理 ---------- */
   'GET /api/sessions': () => app().ListSessions(),
-  'POST /api/sessions': (p) => app().SaveSession(p),
-  'DELETE /api/sessions': (p) => app().DeleteSession(p.id),
+    'POST /api/sessions': (p) => app().SaveSession(p),
+    /*
+     * PUT：整包替换会话数据。
+     * persistSessions() 用的是 PUT，之前没接这条路由，
+     * 导致改配色时弹「保存会话失败：HTTP 404」。
+     */
+    'PUT /api/sessions': (p) => app().ReplaceSessions(p),
+    'DELETE /api/sessions': (p) => app().DeleteSession(p.id),
   'POST /api/sessions/reorder': (p) => app().ReorderSessions(p),
   'POST /api/folders': (p) => app().SaveFolder(p),
   'DELETE /api/folders': (p) => app().DeleteFolder(p.id),

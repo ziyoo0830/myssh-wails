@@ -146,7 +146,20 @@ type Session struct {
 	FontSize    Num    `json:"fontSize"`
 	FontFamily  string `json:"fontFamily"`
 	ColorScheme string `json:"colorScheme"`
-	Scrollback  Num    `json:"scrollback"`
+	/*
+	 * TuiScheme 是这个会话在 TUI 主题下的终端配色
+	 * （green / amber / cyan / gray / macos）。
+	 *
+	 * 为什么不和 ColorScheme 合并成一个字段：
+	 *   ColorScheme 是终端调色板（Traditional / Monokai 等），
+	 *   和界面主题无关，任何主题下都生效；
+	 *   TuiScheme 只在 TUI 主题下有意义，且和界面配色对应。
+	 *   混在一起会出现"切回深色主题后终端还是琥珀色"的怪现象。
+	 *
+	 * omitempty：老会话没有这个字段时写回不产生多余字段。
+	 */
+	TuiScheme  string `json:"tuiScheme,omitempty"`
+	Scrollback Num    `json:"scrollback"`
 
 	Logging          Logging `json:"logging"`
 	AcceptNewHostKey bool    `json:"acceptNewHostKey"`
@@ -446,6 +459,7 @@ type sessionRaw struct {
 	FontSize    *Num            `json:"fontSize"`
 	FontFamily  *flexString     `json:"fontFamily"`
 	ColorScheme *flexString     `json:"colorScheme"`
+	TuiScheme   *flexString     `json:"tuiScheme"`
 	Scrollback  *Num            `json:"scrollback"`
 	Logging     json.RawMessage `json:"logging"`
 
@@ -534,6 +548,14 @@ func parseSession(raw json.RawMessage) (Session, bool) {
 	}
 	if r.ColorScheme != nil {
 		s.ColorScheme = string(*r.ColorScheme)
+	}
+	/*
+	 * TuiScheme 不做默认值填充（不像 ColorScheme 默认 traditional）：
+	 * 空值表示"跟随全局配色"，这是有意义的语义，
+	 * 强行填一个 green 会让用户切回全局配色后失效。
+	 */
+	if r.TuiScheme != nil {
+		s.TuiScheme = string(*r.TuiScheme)
 	}
 	if r.Scrollback != nil {
 		s.Scrollback = *r.Scrollback

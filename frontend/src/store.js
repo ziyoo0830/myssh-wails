@@ -62,6 +62,19 @@ function loadSettings() {
 }
 
 const THEMES = ['light', 'dark', 'system', 'crt', 'tui'];
+
+/*
+ * TUI 配色变体。
+ *
+ * 为什么单独一个设置项而不是新增 data-theme 值：
+ *   tui.css 里有 105 处 html[data-theme='tui'] 选择器负责骨架
+ *   （方角、等宽字体、去阴影）。如果每个配色都新建一个 theme 值，
+ *   这 105 处都要复制一遍，文件会膨胀到 2000 行。
+ *
+ *   拆成两个属性后：data-theme 永远 'tui'（骨架全命中），
+ *   data-tui-scheme 只覆盖配色变量。改一处不影响另一处。
+ */
+const TUI_SCHEMES = ['green', 'amber', 'cyan', 'gray', 'macos'];
 const DARK_QUERY = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
 function resolveTheme(theme) {
@@ -76,11 +89,25 @@ function resolveTheme(theme) {
  * prefers-color-scheme; <App /> re-applies this whenever the OS scheme
  * changes while theme === 'system'.
  */
-export function applyTheme(theme) {
+export function applyTheme(theme, tuiScheme) {
   if (typeof document === 'undefined') return;
   const resolved = resolveTheme(theme);
-  document.documentElement.setAttribute('data-theme', resolved);
-  document.documentElement.style.colorScheme = resolved;
+  const root = document.documentElement;
+  root.setAttribute('data-theme', resolved);
+  root.style.colorScheme = resolved;
+
+  /*
+   * TUI 配色：只在 tui 主题下有意义。
+   *
+   * 切到别的主题时把属性去掉，避免残留导致下次切回 tui
+   * 时用了意料之外的配色。
+   */
+  const scheme = TUI_SCHEMES.includes(tuiScheme) ? tuiScheme : 'green';
+  if (resolved === 'tui') {
+    root.setAttribute('data-tui-scheme', scheme);
+  } else {
+    root.removeAttribute('data-tui-scheme');
+  }
 }
 
 /*
@@ -102,6 +129,31 @@ export function applyPerformanceMode(enabled) {
 export function setTheme(theme) {
   const next = THEMES.includes(theme) ? theme : 'system';
   setSettings({ theme: next });
+}
+
+/** 切换 TUI 配色（仅在 tui 主题下可见效果）。 */
+export function setTuiScheme(scheme) {
+  const next = TUI_SCHEMES.includes(scheme) ? scheme : 'green';
+  setSettings({ tuiScheme: next });
+}
+
+/**
+ * 循环切换 TUI 配色。
+ *
+ * 快捷键 Alt+T 调用。如果不是 tui 主题，先切到 tui 再换配色 ——
+ * 用户按这个键的意图就是想看 TUI 的配色。
+ */
+export function cycleTuiScheme() {
+  const order = TUI_SCHEMES;
+  const current = state.settings.tuiScheme || 'green';
+  const idx = order.indexOf(current);
+  const next = order[(idx + 1) % order.length];
+  if (state.settings.theme !== 'tui') {
+    setSettings({ theme: 'tui', tuiScheme: next });
+  } else {
+    setSettings({ tuiScheme: next });
+  }
+  return next;
 }
 
 export function cycleTheme() {
@@ -160,7 +212,7 @@ let state = {
  * 表现就是"设置里选了 TUI，首页却还是浅色"。
  * 真正的设置稍后由 loadSettingsFromBackend() 拉回来后再次应用。
  */
-applyTheme(state.settings.theme);
+applyTheme(state.settings.theme, state.settings.tuiScheme);
 applyPerformanceMode(state.settings.performanceMode !== false);
 
 export function getState() {
@@ -318,7 +370,12 @@ export function persistSettings() {
 export function setSettings(patch) {
   const next = { ...state.settings, ...patch };
   state = { ...state, settings: next };
-  if (Object.prototype.hasOwnProperty.call(patch, 'theme')) applyTheme(next.theme);
+  if (
+    Object.prototype.hasOwnProperty.call(patch, 'theme') ||
+    Object.prototype.hasOwnProperty.call(patch, 'tuiScheme')
+  ) {
+    applyTheme(next.theme, next.tuiScheme);
+  }
   persistSettings();
   emit();
 }
@@ -462,7 +519,7 @@ async function loadSettingsFromBackend() {
      * 一直拿不到后端设置：至少把 localStorage 里的主题应用上，
      * 否则用户选了 TUI 却看到浅色界面。
      */
-    applyTheme(state.settings.theme);
+    applyTheme(state.settings.theme, state.settings.tuiScheme);
     applyPerformanceMode(state.settings.performanceMode !== false);
     return;
   }
@@ -485,7 +542,7 @@ async function loadSettingsFromBackend() {
        * 从后端读到真实设置（比如 tui）后必须重新应用一次，
        * 否则欢迎页会一直停在默认外观上。
        */
-      applyTheme(merged.theme);
+      applyTheme(merged.theme, merged.tuiScheme);
       applyPerformanceMode(merged.performanceMode !== false);
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
       emit();
@@ -564,6 +621,50 @@ export async function saveSession(cfg, existingId) {
   state.data.sessions.push(session);
   await persistSessions();
   return session;
+}
+
+/*
+ * 把窗格的终端配色存回它所属的会话配置。
+ *
+ * 调用时机：窗格关闭时（closePane / dispose）。
+ *
+ * 为什么"最后关闭的赢"：
+ *   同一会话开两个窗格，用户可能给它们设了不同颜色。
+ *   关掉窗格 A（琥珀）时存 amber，关掉窗格 B（青色）时存 cyan，
+ *   最终会话记住的是 cyan —— 也就是最后关闭那个。
+ *   这符合"最后操作生效"的直觉，也避免要维护多份颜色记录。
+ *
+ * 没有 session.id（比如空窗格、临时连接）时直接返回：
+ * 那种窗格没有可持久化的配置。
+ */
+export async function savePaneSchemeToSession(paneId, scheme) {
+  if (!paneId || !scheme) return;
+
+  // 从当前 tabs 里找这个窗格，拿它挂的会话
+  let sessionId = null;
+  for (const tab of state.tabs) {
+    for (const pane of tab.panes) {
+      if (pane.id === paneId) {
+        sessionId = pane.session && pane.session.id;
+        break;
+      }
+    }
+    if (sessionId) break;
+  }
+  if (!sessionId) return;
+
+  const idx = state.data.sessions.findIndex((s) => s.id === sessionId);
+  if (idx < 0) return;
+
+  // 已经是同一个值就不用写盘
+  if (state.data.sessions[idx].tuiScheme === scheme) return;
+
+  state.data.sessions[idx] = { ...state.data.sessions[idx], tuiScheme: scheme };
+  try {
+    await persistSessions();
+  } catch {
+    /* 写盘失败不影响关窗格，静默即可 */
+  }
 }
 
 export async function deleteSession(id) {
@@ -954,6 +1055,73 @@ export function closeOtherTabs() {
 
 export function closeAllTabs() {
   for (const tab of [...state.tabs]) closeTab(tab.id);
+}
+
+/*
+ * 设置某个窗格的终端配色（仅 TUI 主题下有效）。
+ *
+ * 存在 session 上而不是 pane 上：配色是终端实例的属性，
+ * xterm 的 theme 选项要直接改那个实例。
+ *
+ * 立刻调用 applyScheme() 重绘 —— 不这样的话用户点了菜单
+ * 要等下次重连才看到变化，看起来像没生效。
+ */
+/*
+ * 设置终端配色。
+ *
+ * 参数是 TerminalSession 实例而不是 paneId：
+ *   实测 terminals.get(paneId) 会查不到（key 和 session.paneId 不一致），
+ *   调用方手上本来就有终端对象，直接传进来最可靠。
+ *
+ * 返回值：实际生效的配色 id，调用方用来显示提示。
+ */
+export function applyPaneScheme(term, scheme) {
+  if (!term || !term.session) return null;
+  term.session.tuiScheme = scheme;
+  if (typeof term.applyScheme === 'function') term.applyScheme();
+  emit();
+
+  /*
+   * 顺手写回会话配置。
+   *
+   * 为什么不等到窗格关闭再存：
+   *   关闭路径有好几条（点 ×、Ctrl+W、程序退出），
+   *   每条都要记得调用保存函数，漏一条就丢配置。
+   *   在"用户改配色"这一瞬间直接落盘最可靠 ——
+   *   这个动作本来就是低频的，不担心写盘压力。
+   *
+   * 同一会话的多个窗格：后设置的覆盖前面的，
+   * 等价于"最后关闭的那个赢"。
+   */
+  const sid = term.session.id;
+  if (sid) {
+    const idx = state.data.sessions.findIndex((x) => x.id === sid);
+    if (idx >= 0 && state.data.sessions[idx].tuiScheme !== scheme) {
+      state.data.sessions[idx] = { ...state.data.sessions[idx], tuiScheme: scheme };
+      persistSessions().catch(() => {});
+    }
+  }
+  return scheme;
+}
+
+/** 读取某个终端当前的配色（窗格自己的 > 全局的 > green）。 */
+export function termScheme(term) {
+  const own = term && term.session ? term.session.tuiScheme : null;
+  return own || state.settings.tuiScheme || 'green';
+}
+
+/*
+ * 循环切换某个终端的配色（仅 TUI 主题下有效）。
+ *
+ * 从当前值 +1 开始而不是从头：用户连按几次是想看不同效果，
+ * 每次从 green 开始的话第二次按就和第一次一样，像没生效。
+ */
+export function cyclePaneScheme(term) {
+  const order = TUI_SCHEMES;
+  const current = termScheme(term);
+  const idx = order.indexOf(current);
+  const next = order[(idx + 1) % order.length];
+  return applyPaneScheme(term, next);
 }
 
 export function updatePane(paneId, patch) {

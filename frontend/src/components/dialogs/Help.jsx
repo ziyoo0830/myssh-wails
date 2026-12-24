@@ -5,7 +5,7 @@ import DialogShell from './DialogShell.jsx';
 /*
  * 使用说明（Help）。
  *
- * 按 F1 或菜单「帮助 → 使用说明」打开。
+ * 按 Alt+H 或菜单「帮助 → 使用说明」打开。
  *
  * 为什么做成"分章节 + 左侧导航"而不是一整页长文：
  *   用户查文档通常是"我知道要做什么，但忘了怎么做"，
@@ -254,7 +254,8 @@ const SECTIONS = [
       ['Ctrl+Shift+S', '保存会话列表'],
       ['Ctrl+,', '设置'],
       ['Ctrl+= / Ctrl+-', '放大 / 缩小字号'],
-      ['F1', '本帮助'],
+      ['Alt+T', '循环切换 TUI 配色'],
+      ['Alt+H', '本帮助'],
       ['F11', '全屏'],
       ['Esc', '关闭对话框 / 查找框'],
     ],
@@ -291,6 +292,18 @@ const SECTIONS = [
         p: [
           '设置里可以选：浅色、深色、跟随系统、CRT（复古绿）、TUI（终端风）。',
           'TUI 是黑底绿字、方角、等宽字体，和真实终端最接近。',
+        ],
+      },
+      {
+        h: 'TUI 配色',
+        p: [
+          'TUI 主题有四种配色，对应终端历史上的几种标志性单色显示：',
+          '绿色磷光（P1 荧光粉，最经典）、琥珀色（P3，老式单色显示器）、',
+          '青白色（现代 TUI 常用，对比度高）、灰白（极简，适合长时间阅读）。',
+          '另有一套 macOS 配色：苹果系统蓝作强调色，背景用中性深灰，',
+          '文字略暖，长时间看不刺眼。',
+          'Alt+T 快速循环切换，也可以在设置里选。',
+          '换配色只影响颜色，方角、等宽字体这些骨架不变。',
         ],
       },
       {
@@ -355,7 +368,7 @@ export default function HelpDialog({ dialog }) {
       onBackdrop={close}
       footer={
         <>
-          <span className="help-hint">按 F1 可随时打开本说明</span>
+          <span className="help-hint">按 Alt+H 可随时打开本说明</span>
           <button type="button" className="btn primary" onClick={close}>
             知道了
           </button>

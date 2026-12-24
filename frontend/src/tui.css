@@ -481,3 +481,168 @@ html[data-theme='tui'] .welcome-more:hover {
   color: var(--accent);
   border-color: var(--accent);
 }
+
+/* ==========================================================================
+   TUI 配色变体
+
+   data-theme="tui" 负责骨架（方角、等宽、去阴影），
+   data-tui-scheme 负责配色。两者独立，所以换配色不影响布局。
+
+   四种配色对应终端历史上的标志性单色显示：
+     （默认）  绿色磷光 P1 荧光粉，最经典的终端绿
+     amber    琥珀色 P3 荧光粉，老式单色显示器
+     cyan     青白色，现代 TUI 常用，对比度高
+     gray     灰白，极简，适合长时间阅读
+   ========================================================================== */
+
+html[data-theme='tui'][data-tui-scheme='amber'] {
+  --bg: #0c0a06;
+  --bg-elevated: #12100a;
+  --panel: #100d08;
+  --panel-solid: #100d08;
+  --panel-hover: #201a10;
+  --sidebar: #0e0c07;
+
+  --text: #d6cbb4;
+  --text-2: #b2a184;
+  --text-3: #806f4f;
+  --muted: #806f4f;
+
+  --border: #352b1d;
+  --border-strong: #4a3d28;
+  --hairline: #2a2216;
+  --hairline-strong: #40341f;
+
+  --accent: #ffb86c;
+  --accent-hover: #ffd09a;
+  --accent-soft: rgba(255, 184, 108, 0.14);
+
+  --control-bg: #16120b;
+  --control-bg-hover: #1f1a10;
+  --control-border: #40341f;
+
+  --titlebar-bg: #0e0c07;
+  --menubar-bg: #0e0c07;
+  --popover-bg: #100d08;
+}
+
+html[data-theme='tui'][data-tui-scheme='cyan'] {
+  --bg: #060a0c;
+  --bg-elevated: #0a1012;
+  --panel: #080d10;
+  --panel-solid: #080d10;
+  --panel-hover: #10201f;
+  --sidebar: #070c0e;
+
+  --text: #b4d6d6;
+  --text-2: #84b2b2;
+  --text-3: #4f8080;
+  --muted: #4f8080;
+
+  --border: #1d3535;
+  --border-strong: #284a4a;
+  --hairline: #162a2a;
+  --hairline-strong: #1f403f;
+
+  --accent: #79d0ff;
+  --accent-hover: #9fe0ff;
+  --accent-soft: rgba(121, 208, 255, 0.14);
+
+  --control-bg: #0b1216;
+  --control-bg-hover: #131f1f;
+  --control-border: #1f403f;
+
+  --titlebar-bg: #070c0e;
+  --menubar-bg: #070c0e;
+  --popover-bg: #080d10;
+}
+
+html[data-theme='tui'][data-tui-scheme='gray'] {
+  --bg: #0a0a0a;
+  --bg-elevated: #101010;
+  --panel: #0d0d0d;
+  --panel-solid: #0d0d0d;
+  --panel-hover: #1a1a1a;
+  --sidebar: #0c0c0c;
+
+  --text: #d4d4d4;
+  --text-2: #a0a0a0;
+  --text-3: #6e6e6e;
+  --muted: #6e6e6e;
+
+  --border: #2a2a2a;
+  --border-strong: #3d3d3d;
+  --hairline: #202020;
+  --hairline-strong: #333333;
+
+  --accent: #e0e0e0;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(224, 224, 224, 0.12);
+
+  --control-bg: #141414;
+  --control-bg-hover: #1c1c1c;
+  --control-border: #333333;
+
+  --titlebar-bg: #0c0c0c;
+  --menubar-bg: #0c0c0c;
+  --popover-bg: #0d0d0d;
+}
+
+/*
+ * macOS 风格配色。
+ *
+ * 取色来自 Apple 的系统色盘（System Colors），特点是：
+ *   - 强调色用蓝色 #0a84ff（Big Sur 之后的系统蓝），而不是绿色
+ *   - 背景用中性深灰 #1c1c1e（和访达侧边栏接近），不是纯黑
+ *   - 文字用略暖的浅灰，长时间看不刺眼
+ *   - 危险色用系统红 #ff453a
+ *
+ * 保留 TUI 的骨架（方角、等宽字体），只换配色 ——
+ * 这样既有苹果的克制感，又不失终端气质。
+ */
+html[data-theme='tui'][data-tui-scheme='macos'] {
+  --bg: #1c1c1e;
+  --bg-elevated: #242426;
+  --panel: #212123;
+  --panel-solid: #212123;
+  --panel-hover: #2c2c2e;
+  --sidebar: #1e1e20;
+
+  --text: #f5f5f7;
+  --text-2: #c7c7cc;
+  --text-3: #8e8e93;
+  --muted: #8e8e93;
+
+  --border: #38383a;
+  --border-strong: #48484a;
+  --hairline: #2c2c2e;
+  --hairline-strong: #3a3a3c;
+
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
+  --accent-soft: rgba(10, 132, 255, 0.16);
+  --danger: #ff453a;
+  --warning: #ffd60a;
+  --success: #30d158;
+  --info: #64d2ff;
+
+  --control-bg: #2c2c2e;
+  --control-bg-hover: #3a3a3c;
+  --control-border: #48484a;
+  --window-sheen: transparent;
+
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+
+  --blur: none;
+  --titlebar-bg: #1e1e20;
+  --menubar-bg: #1e1e20;
+  --popover-bg: #212123;
+}

@@ -58,6 +58,35 @@ if (-not (Test-Path $dll)) {
 }
 
 $exe = Get-Item "build\bin\MySSH-Wails.exe"
+
+# ---------------------------------------------------------------------------
+# 同步到桌面
+#
+# 为什么需要这一步：用户习惯从桌面启动，而构建只输出到 build\bin。
+# 不自动同步的话，桌面那份会一直是旧版本 —— 用户看到的行为
+# 和新代码不符，排查起来非常容易走弯路（实际踩过这个坑）。
+#
+# 只复制 exe：WebView2Loader.dll 是系统级依赖，桌面上已经有一份，
+# 而且 Wails 运行时会自己找，不需要跟着走。
+# ---------------------------------------------------------------------------
+$desktop = [Environment]::GetFolderPath('Desktop')
+if ($desktop -and (Test-Path $desktop)) {
+    $target = Join-Path $desktop "MySSH-Wails.exe"
+    try {
+        # 目标可能正在运行，先尝试结束（失败就让复制报错，不静默吞掉）
+        Get-Process MySSH-Wails -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $target } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 300
+
+        Copy-Item $exe.FullName $target -Force -ErrorAction Stop
+        Write-Host "  已同步到桌面: $target" -ForegroundColor Green
+    } catch {
+        # 桌面副本被占用时不算构建失败 —— 用户可能正开着旧版在用
+        Write-Host "  同步到桌面失败（可能正在运行）: $_" -ForegroundColor Yellow
+    }
+}
+
 Write-Host ""
 Write-Host "构建完成: $($exe.FullName)" -ForegroundColor Green
 Write-Host "大小: $([math]::Round($exe.Length/1MB, 2)) MB"

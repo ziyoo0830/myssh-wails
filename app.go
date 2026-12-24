@@ -11,6 +11,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"myssh-wails/internal/ssh"
+	"myssh-wails/internal/store"
 )
 
 /*
@@ -143,6 +144,40 @@ func (a *App) SaveSession(s map[string]interface{}) (interface{}, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.saveSessionInternal(s)
+}
+
+/*
+ * ReplaceSessions 整包替换会话数据。
+ *
+ * 对应前端 persistSessions()（PUT /api/sessions）。
+ *
+ * 为什么需要它而不只有 SaveSession：
+ *   SaveSession 是"保存一个会话"，前端很多场景需要
+ *   一次性提交整个 data（含 folders 顺序、批量调整）。
+ *   persistSessions() 早就存在且被多处调用，
+ *   但 Wails 版一直没接这个接口 —— 表现为
+ *   改配色时弹「保存会话失败：HTTP 404」。
+ */
+func (a *App) ReplaceSessions(payload map[string]interface{}) (interface{}, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+
+	var data store.Data
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+
+	saved, err := store.SaveSessions(data)
+	if err != nil {
+		return nil, err
+	}
+	// 返回落盘后的数据，前端会用它的 folders/sessions 覆盖本地状态
+	return saved, nil
 }
 
 // DeleteSession 删除会话

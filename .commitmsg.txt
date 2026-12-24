@@ -1,32 +1,76 @@
-feat: 使用说明文档（Alt+F1）+ 统一英文双引号
+feat: TUI 多配色 + 窗格级终端配色 + 使用说明（Alt+H）
+
+## TUI 配色变体
+
+新增 4 套配色（原有绿色磷光保留为默认）：
+  琥珀色（P3 荧光粉，老式单色显示器）
+  青白色（现代 TUI 常用，对比度高）
+  灰白（极简，长时间阅读不累）
+  macOS（苹果系统蓝 + 中性深灰）
+
+实现方式：data-theme="tui" 负责骨架（方角/等宽/去阴影），
+data-tui-scheme 只覆盖配色变量。
+不新增 data-theme 值，是因为 tui.css 里有 105 处
+html[data-theme='tui'] 选择器，每个配色都复制一遍会膨胀到 2000 行。
+
+## 终端配色（关键修复）
+
+之前切 TUI 配色只改界面，终端区域颜色不变。
+
+根因：终端是 xterm 的 canvas 渲染，颜色来自
+term.options.theme（JS 对象），完全不受 CSS 变量控制。
+而 schemeName() 在 TUI 下固定返回 'tui'，忽略了 tuiScheme。
+
+修法：新增 TUI_PALETTES，每种配色一套 16 色 ANSI 调色板；
+背景/前景跟界面配色走，8 种基本色保持可辨识
+（否则看不出命令输出的错误/成功提示）。
+
+## 窗格级配色
+
+Alt+T 只改当前窗格的配色，不再改全局。
+多窗格时可以用颜色区分测试机 / 生产机。
+
+配色存在会话上（Session.TuiScheme），改配色时立刻落盘 ——
+不等窗格关闭才存，是因为关闭路径有多条（点 ×、Ctrl+W、退出），
+漏一条就丢配置。
+同一会话多个窗格：后设置的覆盖前面的（等价于最后关闭的赢）。
+
+## 修复的问题
+
+1. terminals.get(paneId) 一直返回 undefined
+   diag.log 里 12 次调用全部 hasTerm=false。
+   原因：Map 的 key 是本地 pane.id，而 session.paneId
+   会被服务端消息覆盖，两者不是同一个值。
+   修法：不再靠 paneId 反查，直接传 TerminalSession 实例。
+
+2. 改全局配色时终端不刷新
+   useEffect 只依赖 isTui，换配色时 theme 仍是 'tui'，
+   依赖没变 → effect 不重跑。加上 globalScheme 依赖。
+
+3. 终端里 Alt+T / Alt+H 无效
+   xterm 的 attachCustomKeyEventHandler 对非 Alt+数字的
+   Alt 组合返回 true（发给远端）。改成对 KeyT / KeyH 返回 false，
+   让事件冒泡到 document 的全局处理器。
+
+4. PUT /api/sessions 路由缺失
+   persistSessions() 用的是 PUT，bridge 只注册了 POST，
+   请求落到空路由返回 404 —— 改配色时弹「保存会话失败」。
+   新增 ReplaceSessions 复用 store.SaveSessions
+   （密码加密和字段规范化都在那层，绕过会写出明文）。
+
+5. toast 位置固定窗口底部
+   分屏后可能在别的窗格区域。改成跟随 .pane.focused。
+
+6. 右键菜单双分隔线
+   插入配色菜单时没删掉原有 sep。
 
 ## 使用说明
 
-新增 dialogs/Help.jsx，按 Alt+F1 或菜单「帮助 → 使用说明」打开。
+Alt+H 打开（F1 被其他软件占用，且 vim/htop 里 F1 是帮助键）。
+10 个章节，含快捷键总表 24 条（原来只有 12 条）。
 
-结构：左侧章节导航 + 右侧内容，共 10 章：
-- 连接会话（新建/快速连接/主机密钥 TOFU）
-- 分屏与多窗格（分屏、切换、调大小、命令广播）
-- 传文件（Ctrl+V 上传、sz 自动降级、rz 停用说明）
-- 复制与粘贴（Ctrl+C 智能判断、多行确认、选择即粘贴）
-- 命令片段（Ctrl+Shift+K）
-- 终端操作（查找、字号、日志、全屏）
-- 断线与重连（自动重连 5 次、指数退避）
-- 快捷键总表（24 条）
-- 凭据安全（DPAPI 原理、迁移警告）
-- 外观（主题、性能模式）
-- 常见问题（WebView2 锁残留、Alt+Tab 焦点等）
+## 构建脚本
 
-为什么用 Alt+F1 而不是裸 F1：
-F1 在 vim / htop 等终端程序里是"帮助"键，
-会被 xterm 发给远端程序造成冲突。加 Alt 前缀避免这个问题。
-
-## 统一英文双引号
-
-中文全角引号 "" 在等宽字体里占两格，和 ASCII 混排参差不齐；
-用户复制文案时还容易带上全角字符，粘到命令行会报错。
-替换 10 处：TerminalPane（关闭确认框）、Properties（日志路径提示）、
-client.go / ssh-auth.js（主机密钥变更警告）。
-
-注意：Go 字符串里的双引号必须转义（\"），
-直接替换会导致语法错误，已修正。
+build.ps1 末尾自动同步 exe 到桌面。
+之前构建只输出到 build\bin，桌面那份一直是旧版本 ——
+排查时以为代码没生效，实际是跑错了文件，走了很多弯路。
