@@ -60,10 +60,12 @@ type paneState struct {
 	pane   interface{}
 	shell  interface{}
 	writer func([]byte) error
-
-	// 回放缓冲：存原始字节，发送时才转 base64
-	buffer      [][]byte
-	bufferBytes int
+	/*
+	 * 回放缓冲只在 internal/ssh.Pane 里存一份（pane.go 的 p.buffer）。
+	 * 这里曾经也存一份（buffer/bufferBytes），但从来没有被读过——
+	 * AttachPane 走的是 Pane.Replay，ReadPaneHistory 走的是 Manager.ReadPane，
+	 * 两份缓冲内容完全一样，白占一倍内存、每次输出多一次拷贝。
+	 */
 }
 
 const (
@@ -343,9 +345,7 @@ func (a *App) pushTerminalData(paneID string, data []byte) {
 		return
 	}
 
-	// 记进回放缓冲
-	a.appendBuffer(paneID, data)
-
+	// 缓冲由 internal/ssh.Pane 内部维护，这里只负责推给前端。
 	payload, _ := json.Marshal(map[string]string{
 		"b64": base64.StdEncoding.EncodeToString(data),
 	})
@@ -368,39 +368,13 @@ func (a *App) pushTerminalDataSeq(paneID string, data []byte, seq uint64, replay
 		return
 	}
 
-	a.appendBuffer(paneID, data)
-
+	// 不再在这里存缓冲：Pane 内部已经存了一份，见 paneState 的注释。
 	payload, _ := json.Marshal(map[string]interface{}{
 		"b64":    base64.StdEncoding.EncodeToString(data),
 		"seq":    seq,
 		"replay": replay,
 	})
 	a.emitEvent("terminal:"+paneID, string(payload))
-}
-
-/* appendBuffer 把输出记进回放缓冲，超出上限就淘汰最旧的 */
-func (a *App) appendBuffer(paneID string, data []byte) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	pane := a.panes[paneID]
-	if pane == nil {
-		return
-	}
-
-	// 复制一份，避免上游复用底层数组
-	chunk := make([]byte, len(data))
-	copy(chunk, data)
-
-	pane.buffer = append(pane.buffer, chunk)
-	pane.bufferBytes += len(chunk)
-
-	// 单窗格超限：丢最旧的
-	for pane.bufferBytes > maxBufferBytesPerPane && len(pane.buffer) > 1 {
-		old := pane.buffer[0]
-		pane.buffer = pane.buffer[1:]
-		pane.bufferBytes -= len(old)
-	}
 }
 
 /* pushTerminalClosed 通知前端连接断了 */

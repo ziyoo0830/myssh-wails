@@ -13,6 +13,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/pkg/sftp"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"myssh-wails/internal/ssh"
@@ -203,7 +204,11 @@ func (a *App) UploadToPane(p map[string]interface{}) (interface{}, error) {
 		remote := remoteDir + "/" + name
 		info["remote"] = remote
 
-		written, err := uploadOneFile(pane, local, remote)
+		written, err := uploadOneFileSFTP(pane, local, remote)
+		if err != nil {
+			// SFTP 不可用（服务器没开 subsystem、权限问题等）时回落到 exec。
+			written, err = uploadOneFile(pane, local, remote)
+		}
 		if err != nil {
 			info["ok"] = false
 			info["error"] = err.Error()
@@ -327,6 +332,69 @@ func uploadOneFile(pane execRunner, local, remote string) (int64, error) {
 
 	return info.Size(), nil
 }
+
+/*
+ * sftpRunner 是 uploadOneFileSFTP 需要的最小接口。
+ * 用接口而不是直接依赖 *ssh.Pane，是为了让测试能塞一个假的实现。
+ */
+type sftpRunner interface {
+	SFTP() (*sftp.Client, error)
+}
+
+/*
+ * uploadOneFileSFTP 用 SFTP 子系统把文件写进远端。
+ *
+ * 比 exec + `cat > file` 快得多：后者是单条 SSH channel 单流，
+ * 受 SSH 窗口（默认 2 MB）限制，传大文件时带宽跑不满；
+ * SFTP 用独立的 sftp 协议栈，能协商更大的窗口和并发请求。
+ *
+ * 返回错误时调用方会回落到 exec 版本，所以这里不必做兜底。
+ */
+func uploadOneFileSFTP(pane sftpRunner, local, remote string) (int64, error) {
+	f, err := os.Open(local)
+	if err != nil {
+		return 0, fmt.Errorf("打开本地文件失败: %w", err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return 0, fmt.Errorf("读取本地文件信息失败: %w", err)
+	}
+	if info.IsDir() {
+		return 0, fmt.Errorf("%s 是目录，暂不支持", local)
+	}
+
+	client, err := pane.SFTP()
+	if err != nil {
+		return 0, fmt.Errorf("打开 SFTP 失败: %w", err)
+	}
+	defer client.Close()
+
+	// SFTP 的路径分隔符统一用 /，path 包按 POSIX 规则处理，和远端一致。
+	if dir := pathpkg.Dir(remote); dir != "" && dir != "/" && dir != "." {
+		if err := client.MkdirAll(dir); err != nil {
+			return 0, fmt.Errorf("创建远端目录失败: %w", err)
+		}
+	}
+
+	dst, err := client.Create(remote)
+	if err != nil {
+		return 0, fmt.Errorf("创建远端文件失败: %w", err)
+	}
+	defer dst.Close()
+
+	written, err := io.Copy(dst, f)
+	if err != nil {
+		return 0, fmt.Errorf("写入远端失败: %w", err)
+	}
+	if err := dst.Close(); err != nil {
+		return 0, fmt.Errorf("关闭远端文件失败: %w", err)
+	}
+	return written, nil
+}
+
+/* ---------- 2. exec 回落 ---------- */
 
 /*
  * execRunner 是 uploadOneFile 需要的最小接口。

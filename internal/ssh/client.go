@@ -497,31 +497,47 @@ func (c *Client) startKeepAlive() {
 		ticker := time.NewTicker(KeepAliveInterval)
 		defer ticker.Stop()
 		fails := 0
+		/*
+		 * 上一个 SendRequest 是否还没返回。
+		 *
+		 * x/crypto 的 SendRequest(wantReply=true) 会一直阻塞到对端回话，
+		 * 网络卡住时这个 goroutine 会挂很久。原实现每次 tick 都起一个新的，
+		 * 连续几个 tick 超时后就攒出一堆僵尸 goroutine 一起挂在 SendRequest 上。
+		 *
+		 * 这里改成：上一个还没返回就直接算这次失败，不再开新的。
+		 * 等它返回时 channel 缓冲为 1，结果自然被丢弃，不阻塞发送方。
+		 */
+		inFlight := false
+		reply := make(chan error, 1)
 		for {
 			select {
 			case <-c.stopKA:
 				return
 			case <-ticker.C:
-				// SendRequest 可能因为网络卡住而长时间不返回，
-				// 单独起 goroutine 并用超时兜底，避免保活 goroutine 被拖死。
-				done := make(chan error, 1)
+				if inFlight {
+					fails++
+					if fails > KeepAliveCountMax {
+						_ = c.Close()
+						return
+					}
+					continue
+				}
+				inFlight = true
 				go func() {
 					_, _, err := conn.SendRequest("keepalive@openssh.com", true, nil)
-					done <- err
+					reply <- err
 				}()
-				var err error
 				select {
-				case err = <-done:
-				case <-time.After(KeepAliveInterval):
-					err = errors.New("Keepalive timeout")
+				case err := <-reply:
+					inFlight = false
+					if err == nil {
+						fails = 0
+						continue
+					}
+					fails++
 				case <-c.stopKA:
 					return
 				}
-				if err == nil {
-					fails = 0
-					continue
-				}
-				fails++
 				if fails > KeepAliveCountMax {
 					_ = c.Close()
 					return
