@@ -87,10 +87,18 @@ func (a *App) GetDebugFlags() map[string]string {
  *   可能是路径判断、权限或时序问题。诊断信息必须"一定能看到"，
  *   所以这里直接 os.OpenFile 追加写，不做任何路径推导。
  *
+ * 只在设置了环境变量 MYSSH_DIAG 时才真的写：
+ *   焦点恢复每次窗口切前台都会走一遍，无条件写会不停往 exe 目录
+ *   吐 diag.log（FOCUS-CHILDREN 还是子窗口句柄列表，很长）。
+ *   默认静默，排查时 set MYSSH_DIAG=1 再启动。
+ *
  * 文件固定在 exe 同目录的 diag.log：
  *   位置确定、不受用户目录权限影响、方便用户直接找到发给我们。
  */
 func (a *App) WriteDiag(tag, message string) error {
+	if os.Getenv("MYSSH_DIAG") == "" {
+		return nil
+	}
 	dir := ""
 	if exe, err := os.Executable(); err == nil {
 		dir = filepath.Dir(exe)
