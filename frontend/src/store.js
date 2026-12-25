@@ -377,6 +377,25 @@ export function setSettings(patch) {
     applyTheme(next.theme, next.tuiScheme);
   }
   persistSettings();
+  /*
+   * 同时写后端 settings.json。
+   *
+   * localStorage 跟着 WebView2 的用户数据目录走，换 exe 位置或清缓存就没了；
+   * 后端文件在 %APPDATA%\MySSH\data 下，跨版本稳定。
+   * 主题和配色是用户明确改过的偏好，丢了会显得"设置没保存"。
+   *
+   * 只传改动的字段（patch 本来就是增量的），后端 ApplySettingsPatch 负责合并。
+   * 失败不阻塞：localStorage 已经写了，下次启动还能读回来。
+   */
+  try {
+    fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }).catch(() => {});
+  } catch {
+    /* 后端未就绪（纯浏览器调试）：只用 localStorage */
+  }
   emit();
 }
 

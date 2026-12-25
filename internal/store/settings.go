@@ -109,6 +109,11 @@ type Settings struct {
 	MenuCollapsed bool `json:"menuCollapsed"`
 	// Theme 外观：light | dark | system | crt | tui。
 	Theme string `json:"theme"`
+	// TuiScheme TUI 皮肤下的配色方案：green | amber | cyan | gray | macos。
+	//
+	// 首页按 Alt+T 改的就是它。以前它不在已知字段里，靠 Extras 兜底保存 ——
+	// 能用，但 Extras 的用途是"保住未知字段"，不该拿来当正式字段的存储。
+	TuiScheme string `json:"tuiScheme,omitempty"`
 	// TUIPrompt 连接时是否注入 PS1（不改服务器文件）。
 	TUIPrompt bool `json:"tuiPrompt"`
 	// PerformanceMode 关掉所有界面动画和毛玻璃，让终端即时响应。
@@ -135,31 +140,31 @@ var settingsKnownKeys = map[string]bool{
 	"fontSize": true, "scheme": true, "showTree": true, "treeAutoHide": true,
 	"showToolbar": true, "showStatus": true, "dock": true, "notify": true,
 	"panelWidth": true, "menuCollapsed": true, "theme": true, "tuiPrompt": true,
-		"performanceMode": true,
-		"schema": true, "fontFamily": true, "scrollback": true, "paneLayout": true,
+	"performanceMode": true, "tuiScheme": true,
+	"schema": true, "fontFamily": true, "scrollback": true, "paneLayout": true,
 	"lastSessionId": true,
 }
 
 // DefaultSettings 返回首次启动的默认设置，取值与 Electron 版 loadSettings() 的 defaults 一致。
 func DefaultSettings() Settings {
 	return Settings{
-		FontSize:      14,
-		Scheme:        "traditional",
-		ShowTree:      true,
-		TreeAutoHide:  false,
-		ShowToolbar:   true,
-		ShowStatus:    false,
-		Dock:          "left",
-		Notify:        false,
-		PanelWidth:    260,
-		MenuCollapsed: false,
-		Theme:         "system",
-		TUIPrompt:     false,
+		FontSize:        14,
+		Scheme:          "traditional",
+		ShowTree:        true,
+		TreeAutoHide:    false,
+		ShowToolbar:     true,
+		ShowStatus:      false,
+		Dock:            "left",
+		Notify:          false,
+		PanelWidth:      260,
+		MenuCollapsed:   false,
+		Theme:           "system",
+		TUIPrompt:       false,
 		PerformanceMode: true,
-		Schema:        6,
-		FontFamily:    "Consolas",
-		Scrollback:    5000,
-		Extras:        map[string]json.RawMessage{},
+		Schema:          6,
+		FontFamily:      "Consolas",
+		Scrollback:      5000,
+		Extras:          map[string]json.RawMessage{},
 	}
 }
 
@@ -276,6 +281,9 @@ func ParseSettings(raw []byte) (Settings, error) {
 	if v, ok := m["theme"]; ok {
 		s.Theme = strFromRaw(v, s.Theme)
 	}
+	if v, ok := m["tuiScheme"]; ok {
+		s.TuiScheme = strFromRaw(v, s.TuiScheme)
+	}
 	if v, ok := m["tuiPrompt"]; ok {
 		s.TUIPrompt = truthy(v)
 	}
@@ -342,6 +350,16 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 		{"tuiPrompt", s.TUIPrompt},
 		{"performanceMode", s.PerformanceMode},
 		{"schema", s.Schema},
+	}
+	/*
+	 * tuiScheme 有值才写。
+	 *
+	 * 放在 theme 旁边是为了顺序合理（都是外观相关），
+	 * 用 omitempty 语义是因为 Electron 版 settings 里没有这个键，
+	 * 写空串会让两边的文件多出一个无意义的字段。
+	 */
+	if s.TuiScheme != "" {
+		ordered = append(ordered, pair{"tuiScheme", s.TuiScheme})
 	}
 	// omitempty 的扩展字段，有值才写
 	if s.FontFamily != "" {
