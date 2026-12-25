@@ -95,6 +95,12 @@ func (a *App) startup(ctx context.Context) {
 	 * 和 Windows 前台状态不同步，只能从 Go 侧查 Win32 来兜底。
 	 */
 	a.stopFocusWatch = make(chan struct{})
+	/*
+	 * 启动时写一条诊断，确认 diag.log 通道本身可用。
+	 * 之前排查按键问题时 diag.log 一直不生成，无法区分
+	 * "事件没到页面" 和 "写盘失败" —— 这条把它钉死。
+	 */
+	a.WriteDiag("START", "启动")
 	go a.watchWindowFocus()
 }
 

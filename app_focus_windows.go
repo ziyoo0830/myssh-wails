@@ -217,6 +217,28 @@ func (a *App) watchWindowFocus() {
 	// 消息泵：SetWinEventHook 的回调要靠它才能被投递。
 	go pumpMessages()
 
+	/*
+	 * 启动时补一次焦点。
+	 *
+	 * EVENT_SYSTEM_FOREGROUND 只在"前台窗口发生变化"时回调。
+	 * 程序启动时窗口本来就是前台，没有发生变化 —— 这个事件永远不会来，
+	 * 于是 WebView2 的键盘焦点从头到尾没建立过：首页按任何快捷键都没反应，
+	 * 点一下终端才能打字。旧版 150ms 轮询天然补上了这一次（首轮 now=true,
+	 * wasForeground=false → 触发），改事件驱动后这个"首轮"丢了。
+	 *
+	 * 延迟 600ms：窗口和 WebView2 子窗口要等 wails 建完才找得到。
+	 */
+	go func() {
+		select {
+		case <-a.stopFocusWatch:
+			return
+		case <-time.After(600 * time.Millisecond):
+		}
+		if foregroundIsSelf() {
+			a.restoreKeyboardFocus()
+		}
+	}()
+
 	for {
 		select {
 		case <-a.stopFocusWatch:
