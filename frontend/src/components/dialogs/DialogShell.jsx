@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Icon from '../Icon.jsx';
+import { getTerminal, termScheme } from '../../store.js';
 
 /*
  * Shared dialog chrome (overlay + title + body + footer).
@@ -91,6 +92,37 @@ export default function DialogShell({
       if (ro) ro.disconnect();
     };
   }, [anchor]);
+
+  /*
+   * 弹窗配色跟随当前窗格的 Alt+T 配色。
+   *
+   * data-tui-scheme 全局只有一个，而窗格配色是每窗格独立的 ——
+   * 用户在窗格里按 Alt+T 改成琥珀色，弹窗却还是全局的绿色，
+   * 看起来像两套主题。弹窗打开期间临时把根属性换成窗格配色，
+   * 关闭时恢复成全局设置里的值。
+   */
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const root = document.documentElement;
+    /*
+     * 只在 tui 皮肤下才动：data-tui-scheme 的 CSS 选择器都挂在
+     * html[data-theme='tui'] 上，其它皮肤改了属性也没有效果，
+     * 反而会在弹窗关闭时把属性留下。
+     */
+    if (root.getAttribute('data-theme') !== 'tui') return undefined;
+    const term = getTerminal();
+    const paneScheme = term && term.paneId ? termScheme(term) : '';
+    // 非 tui 配色下 termScheme 会回退成会话配色（traditional 之类），
+    // 那不是合法的 palette key，写进去只会让变量全部失效。
+    if (!['green', 'amber', 'cyan', 'gray', 'macos'].includes(paneScheme)) return undefined;
+    const before = root.getAttribute('data-tui-scheme');
+    if (before === paneScheme) return undefined;
+    root.setAttribute('data-tui-scheme', paneScheme);
+    return () => {
+      if (before) root.setAttribute('data-tui-scheme', before);
+      else root.removeAttribute('data-tui-scheme');
+    };
+  }, []);
 
   useEffect(() => {
     const token = {};
