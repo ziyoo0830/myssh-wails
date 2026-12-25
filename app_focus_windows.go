@@ -26,11 +26,12 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 var (
@@ -206,16 +207,30 @@ func focusDeepestChild(hwnd uintptr) uintptr {
  */
 func (a *App) watchWindowFocus() {
 	events := make(chan struct{}, 1)
-	hook, err := setWinEventHook(events)
-	if err != nil {
+	ready := make(chan uintptr, 1)
+
+	/*
+	 * 装 hook 和跑消息泵必须在同一个 OS 线程上，否则收不到事件 ——
+	 * SetWinEventHook 把 hook 挂到调用线程的消息队列，
+	 * GetMessage 只读当前线程的队列。详见 runEventLoop 的注释。
+	 *
+	 * LockOSThread 必须在 goroutine 内部调用（锁的是当前 goroutine
+	 * 所在线程），所以这里整个事件循环塞进一个 goroutine，
+	 * 不再分两步。
+	 */
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		runEventLoop(events, ready)
+	}()
+
+	hook := <-ready
+	if hook == 0 {
 		// Hook 装不上（极少数受限环境）就退回轮询，功能不能丢。
+		a.WriteDiag("FOCUS", "SetWinEventHook 失败，退回轮询")
 		a.watchWindowFocusPolling()
 		return
 	}
-	defer unhookWinEvent(hook)
-
-	// 消息泵：SetWinEventHook 的回调要靠它才能被投递。
-	go pumpMessages()
 
 	/*
 	 * 启动时补一次焦点。
@@ -332,7 +347,7 @@ func (a *App) restoreKeyboardFocus() {
 	 */
 	if a.ctx != nil {
 		defer func() { _ = recover() }()
-		runtime.WindowExecJS(a.ctx, `
+		wailsruntime.WindowExecJS(a.ctx, `
 			(function(){
 				try {
 					var el = document.querySelector('.pane.focused .xterm-helper-textarea')

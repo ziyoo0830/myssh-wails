@@ -118,10 +118,15 @@ func unhookWinEvent(hook uintptr) {
  *
  * SetWinEventHook 的 OUTOFCONTEXT 回调依赖它才能被投递。
  *
+ * 必须在**安装 hook 的同一个 OS 线程**上跑：
+ *   SetWinEventHook 把 hook 挂到调用线程的消息队列上，
+ *   GetMessage 只从当前线程的队列取消息。
+ *   分两个 goroutine 做的话，Go 可能把 pump 漂到另一个线程，
+ *   那个线程没有 hook —— 事件永远收不到，焦点恢复静默失效。
+ *   runtime.LockOSThread 钉死线程，调用方负责 defer UnlockOSThread。
+ *
  * 这个 goroutine 会一直阻塞在 GetMessage，直到收到 WM_QUIT。
  * 程序退出时不必显式停止它：进程结束，线程随之结束。
- * 但如果要支持"关闭窗口但进程不退出"，需要在 Close 时
- * 向这个线程 PostThreadMessage(WM_QUIT)。
  */
 func pumpMessages() {
 	var msg msgStruct
@@ -137,4 +142,25 @@ func pumpMessages() {
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 	}
+}
+
+/*
+ * runEventLoop 在当前 OS 线程上装 hook 并跑消息泵。
+ *
+ * 装 hook、跑消息循环、卸 hook 必须全在同一个线程上：
+ * 拆成两步就会像之前那样静默失效（hook 挂在线程 A，
+ * 消息循环跑在线程 B，B 的队列里没有 hook）。
+ *
+ * 调用方必须自己 runtime.LockOSThread()，本函数只负责顺序。
+ * 返回时 hook 已卸掉。
+ */
+func runEventLoop(events chan<- struct{}, ready chan<- uintptr) {
+	hook, err := setWinEventHook(events)
+	if err != nil {
+		ready <- 0
+		return
+	}
+	ready <- hook
+	defer unhookWinEvent(hook)
+	pumpMessages()
 }
