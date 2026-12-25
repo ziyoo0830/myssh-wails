@@ -25,14 +25,42 @@ function formatDuration(ms) {
   return `${h}:${m}:${s}`;
 }
 
-export default function StatusBar() {
-  const s = useApp();
-  const pane = activePane();
+/*
+ * 时钟与连接时长拆成独立组件。
+ *
+ * 原来它们和 StatusBar 共用一个每秒 setNow，
+ * 导致整条状态栏（含 LOG 点、窗口按钮）每秒重渲染一次，
+ * 只为了刷新两个数字。拆开后 React 只协调这两个小组件。
+ */
+function ClockSeg() {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  return (
+    <span className="status-seg" id="stClock" title="本地时间">
+      {new Date(now).toLocaleTimeString('zh-CN', { hour12: false })}
+    </span>
+  );
+}
+
+function UptimeSeg({ connectedAt }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span className="status-seg" id="stUptime">
+      {connectedAt ? formatDuration(now - connectedAt) : '00:00:00'}
+    </span>
+  );
+}
+
+export default function StatusBar() {
+  const s = useApp();
+  const pane = activePane();
   const status = pane ? pane.status : 'idle';
   const tab = pane ? s.tabs.find((t) => t.id === pane.tabId) : null;
   return (
@@ -56,9 +84,7 @@ export default function StatusBar() {
       <span className="status-seg" id="stSize">
         {pane ? `${pane.size.cols} x ${pane.size.rows}` : '—'}
       </span>
-      <span className="status-seg" id="stUptime">
-        {pane && pane.connectedAt ? formatDuration(now - pane.connectedAt) : '00:00:00'}
-      </span>
+      <UptimeSeg connectedAt={pane ? pane.connectedAt : 0} />
       <span
         className={`status-seg log${pane && pane.logPath ? ' on' : ''}`}
         id="stLog"
@@ -73,9 +99,7 @@ export default function StatusBar() {
         </span>
       )}
       <span className="status-spacer" aria-hidden="true" />
-      <span className="status-seg" id="stClock" title="本地时间">
-        {new Date(now).toLocaleTimeString('zh-CN', { hour12: false })}
-      </span>
+      <ClockSeg />
       {/* 侧边栏收起时，窗口按钮挪到状态栏，保证无边框窗口随时可控 */}
       <span className="status-win" aria-hidden="false">
         <WindowControls />

@@ -188,12 +188,56 @@ func focusDeepestChild(hwnd uintptr) uintptr {
 }
 
 /*
- * watchWindowFocus 轮询前台窗口，变前台时抢回键盘焦点。
+ * watchWindowFocus 监听前台窗口变化，变前台时抢回键盘焦点。
  *
- * 150ms 一次的 GetForegroundWindow 是纯查询，开销可忽略。
+ * 原来用 150ms 轮询 GetForegroundWindow：一天 57 万次系统调用，
+ * 而这些调用 99.99% 的结果都是"没变"。CPU 占用不大但完全没必要。
+ *
+ * 改成 SetWinEventHook(EVENT_SYSTEM_FOREGROUND)：由系统在
+ * 前台窗口真正变化时回调我们，空闲时零开销。
+ *
+ * 两个关键约束：
+ *  1. SetWinEventHook 的回调运行在调用它的线程上，需要消息循环
+ *     （GetMessage/DispatchMessage）才能持续收到事件 —— 否则回调
+ *     收不到消息。所以这里起一个专门的 pump goroutine。
+ *  2. 回调里绝不能做耗时操作：它跑在系统消息处理路径上，
+ *     拖慢会导致整个桌面输入卡顿。所以回调只往 channel 里塞信号，
+ *     真正的 SetFocus 在另一个 goroutine 里做。
  */
 func (a *App) watchWindowFocus() {
-	const interval = 150 * time.Millisecond
+	events := make(chan struct{}, 1)
+	hook, err := setWinEventHook(events)
+	if err != nil {
+		// Hook 装不上（极少数受限环境）就退回轮询，功能不能丢。
+		a.watchWindowFocusPolling()
+		return
+	}
+	defer unhookWinEvent(hook)
+
+	// 消息泵：SetWinEventHook 的回调要靠它才能被投递。
+	go pumpMessages()
+
+	for {
+		select {
+		case <-a.stopFocusWatch:
+			return
+		case <-events:
+			// 回调已经确认"本进程窗口变成前台"，这里直接抢焦点。
+			// 再做一次 foregroundIsSelf 兜底，防止事件与状态不同步。
+			if foregroundIsSelf() {
+				a.restoreKeyboardFocus()
+			}
+		}
+	}
+}
+
+/*
+ * watchWindowFocusPolling 是 Hook 不可用时的兜底路径。
+ *
+ * 保留原来的轮询实现，只在 setWinEventHook 失败时走这里。
+ */
+func (a *App) watchWindowFocusPolling() {
+	const interval = 500 * time.Millisecond
 
 	wasForeground := false
 	for {

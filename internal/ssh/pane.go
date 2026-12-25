@@ -42,12 +42,15 @@ import (
 
 const (
 	// MaxBufferBytes 是单个窗格回放缓冲的上限（原始字节）。
-	// 1 MB 大约对应 2~5 万行普通终端输出，足够覆盖"切走再切回来"的场景。
-	MaxBufferBytes int64 = 1 * 1024 * 1024
+	//
+	// 从 1 MB 降到 256 KB：回放缓冲只用来"切走再切回来时补一段历史"，
+	// 256 KB 约 1 万行，足够。真要看更早的输出该用远端 scrollback，
+	// 不该让客户端常驻 1 MB × 窗格数 的旧数据。
+	MaxBufferBytes int64 = 256 * 1024
 	// MaxTotalBufferBytes 是所有窗格回放缓冲的总上限。
-	// 32 个窗格各自 1 MB 就是 32 MB，超过这个总额度会淘汰最旧的块，
+	// 32 个窗格各自 256 KB 就是 8 MB，超过这个总额度会淘汰最旧的块，
 	// 防止用户开一堆窗格把内存吃光。
-	MaxTotalBufferBytes int64 = 24 * 1024 * 1024
+	MaxTotalBufferBytes int64 = 8 * 1024 * 1024
 	// MaxPanes 是同时存在的窗格数硬上限。
 	MaxPanes = 32
 )

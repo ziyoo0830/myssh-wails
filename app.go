@@ -69,9 +69,7 @@ type paneState struct {
 }
 
 const (
-	maxBufferBytesPerPane = 1 * 1024 * 1024  // 单窗格 1 MB
-	maxTotalBufferBytes   = 24 * 1024 * 1024 // 总计 24 MB
-	maxPanes              = 32
+	maxPanes = 32
 )
 
 func NewApp() *App {

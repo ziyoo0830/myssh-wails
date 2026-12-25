@@ -3,6 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { CanvasAddon } from '@xterm/addon-canvas';
+import { WebglAddon } from '@xterm/addon-webgl';
 import { themeOf, TUI_PALETTES } from './themes.js';
 import {
   getState,
@@ -39,10 +40,20 @@ function defaultScrollback() {
   } catch {
     /* store 还没准备好 */
   }
-  if (panes <= 1) return 3500;
-  if (panes === 2) return 2500;
-  if (panes === 3) return 1800;
-  return 1200;
+  /*
+   * 默认回滚行数。
+   *
+   * xterm 每行约 2–4 KB（字符 + 属性 + 换行索引），
+   * 3500 行 ≈ 7–14 MB/窗格。原来单窗格给 3500 行，
+   * 四个窗格合计能吃掉 30 MB 以上，是渲染进程内存的大头。
+   *
+   * 1200 行足够日常回看（约 40 屏），用户需要更多可以自己设。
+   * 多窗格时再压一档，因为总内存是窗格数乘出来的。
+   */
+  if (panes <= 1) return 1200;
+  if (panes === 2) return 1000;
+  if (panes === 3) return 800;
+  return 600;
 }
 const OSC_AUTHORITY_MS = 30000;
 
@@ -136,8 +147,11 @@ export class TerminalSession {
     this.term = null;
     this.fitAddon = null;
     this.searchAddon = null;
-    // canvas addon 的位图由 term.dispose() 释放，这里只断开引用
+    // canvas/webgl addon 的位图由 term.dispose() 释放，这里只断开引用
     this.canvasAddon = null;
+    this.webglAddon = null;
+    // 实际生效的渲染器：webgl / canvas / dom（诊断用）
+    this.renderer = 'dom';
     this.sentry = null;
     this.zsession = null;
     this.zmodemActive = false;
@@ -346,25 +360,62 @@ export class TerminalSession {
      * 失败时静默回退到 DOM 渲染器 —— 某些环境拿不到 canvas context。
      */
     /*
-     * 单进程模式下 canvas 会崩（它需要独立的 GPU 进程），
-     * 那种情况强制退回 DOM 渲染器。
+     * 渲染器三级回落：WebGL → Canvas → DOM。
+     *
+     * WebGL：字符渲染交给 GPU，CPU 占用最低（xterm 官方推荐）。
+     *        但远程桌面（RDP）、虚拟机、老显卡上拿不到 WebGL context，
+     *        必须运行时探测，不能假定可用。
+     * Canvas：CPU 逐格绘制，比 DOM 好得多，但比 WebGL 重。
+     * DOM：最后兜底，上万个节点，只在前面两级都失败时用。
      */
     const noCanvas = Boolean(
       typeof window !== 'undefined' && window.__mysshFlags && window.__mysshFlags.noCanvas
     );
-    if (noCanvas) {
-      this.canvasAddon = null;
-    } else {
+    this.renderer = 'dom';
+    if (!noCanvas) {
+      // 先试 WebGL：构造时不会抛，真正的失败发生在 loadAddon 里
+      // （它会尝试创建 context）。所以这里 try 住 loadAddon。
       try {
-        this.canvasAddon = new CanvasAddon();
-        term.loadAddon(this.canvasAddon);
+        const webgl = new WebglAddon();
+        // context 丢失（驱动崩溃、GPU 重置）时自动退回 Canvas，
+        // 否则整个终端会变成一片空白。
+        webgl.onContextLoss(() => {
+          try {
+            webgl.dispose();
+          } catch {
+            /* ignore */
+          }
+          this.renderer = 'canvas-fallback';
+          try {
+            this.canvasAddon = new CanvasAddon();
+            term.loadAddon(this.canvasAddon);
+          } catch {
+            this.renderer = 'dom-fallback';
+          }
+        });
+        term.loadAddon(webgl);
+        this.webglAddon = webgl;
+        this.renderer = 'webgl';
       } catch (err) {
-        // 加载失败不影响终端可用性，只是继续用 DOM 渲染
-        this.canvasAddon = null;
+        // WebGL 不可用（RDP/虚拟机/老显卡），退到 Canvas
+        try {
+          this.canvasAddon = new CanvasAddon();
+          term.loadAddon(this.canvasAddon);
+          this.renderer = 'canvas';
+        } catch (err2) {
+          this.canvasAddon = null;
+          this.renderer = 'dom';
+          if (typeof console !== 'undefined') {
+            console.warn('[myssh] WebGL/Canvas 均不可用，回退 DOM：', err2 && err2.message);
+          }
+        }
         if (typeof console !== 'undefined') {
-          console.warn('[myssh] canvas 渲染器不可用，回退到 DOM：', err && err.message);
+          console.warn('[myssh] WebGL 不可用，回退 Canvas：', err && err.message);
         }
       }
+    }
+    if (typeof console !== 'undefined') {
+      console.info('[myssh] 渲染器：', this.renderer);
     }
 
     /*
@@ -2196,8 +2247,10 @@ export class TerminalSession {
      *   而 document.hasFocus() 反映的是浏览器层面的事实，
      *   轮询它不受按键事件是否被吃掉的影响。
      *
-     * 500ms 一次的轮询开销可以忽略（一次布尔查询），
-     * 换来的是"切回来一定能打字"这个确定性。
+     * 主路径已经交给 Go 侧的 WinEventHook（见 app_focus_hook_windows.go）：
+     * 窗口激活时后端直接 SetFocus，这里只是它失效时的兜底。
+     * 所以间隔从 500ms 放宽到 2000ms —— 兜底慢 1.5 秒可以接受，
+     * 换来的是空闲时每窗格每秒少 1 次 DOM 查询。
      */
     let hadFocus = document.hasFocus();
     this._focusPollTimer = setInterval(() => {
@@ -2211,7 +2264,7 @@ export class TerminalSession {
         if (isActive) this._restoreFocus();
       }
       hadFocus = now;
-    }, 500);
+    }, 2000);
 
     this._focusCleanup = () => {
       window.removeEventListener('focus', onWindowFocus);

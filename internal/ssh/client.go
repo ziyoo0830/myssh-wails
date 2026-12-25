@@ -40,7 +40,11 @@ const (
 	// ReadyTimeout 是 TCP 建连 + SSH 握手的总超时，对应 ssh2 的 readyTimeout: 25000。
 	ReadyTimeout = 25 * time.Second
 	// KeepAliveInterval 是保活探测间隔，对应 keepaliveInterval: 15000。
-	KeepAliveInterval = 15 * time.Second
+	//
+	// 从 15s 放宽到 30s：SSH 服务端默认 ClientAliveInterval 通常是 60s，
+	// 30s 一次足以在 NAT 超时前保活，而 4 个窗格就是每分钟少发 8 个请求。
+	// 断线检测的最坏延迟从 60s（15s×4）变成 120s，对终端应用可以接受。
+	KeepAliveInterval = 30 * time.Second
 	// KeepAliveCountMax 是连续保活失败多少次后判定连接已死，对应 keepaliveCountMax: 4。
 	KeepAliveCountMax = 4
 
