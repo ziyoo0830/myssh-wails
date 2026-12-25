@@ -1282,8 +1282,8 @@ export class TerminalSession {
    * 终端创建时的初始配色。
    *
    * 和 applyScheme() 用同一套判断：
-   *   TUI 主题 → TUI_PALETTES[窗格配色或全局配色]
-   *   其它主题 → COLOR_SCHEMES[会话配色]
+   *   TUI 主题，或窗格自己按过 Alt+T → TUI_PALETTES[窗格配色或全局配色]
+   *   其它情况 → COLOR_SCHEMES[会话配色]
    *
    * 抽成独立方法是因为构造 term 时 this.term 还不存在，
    * 没法调用 applyScheme()（它依赖 this.term）。
@@ -1291,7 +1291,8 @@ export class TerminalSession {
   _initialTheme() {
     const settings = getState().settings || {};
     const name = this.schemeName();
-    if (settings.theme === 'tui') {
+    // 窗格自己设过配色时，重建后也要沿用，不能退回会话配色
+    if (settings.theme === 'tui' || this.session.tuiScheme) {
       return TUI_PALETTES[name] || TUI_PALETTES.green;
     }
     return themeOf(name);
@@ -1301,9 +1302,9 @@ export class TerminalSession {
    * 当前终端配色。
    *
    * 优先级（从高到低）：
-   *   1. 窗格自己设的 tuiScheme —— 用户在这个窗格里手动选过
-   *   2. 全局 tuiScheme 设置 —— 跟随界面主题的配色
-   *   3. 会话的 colorScheme —— 非 TUI 主题下用它
+   *   1. 窗格自己设的 tuiScheme —— 用户在这个窗格里按过 Alt+T
+   *   2. 全局 tuiScheme 设置 —— 仅 tui 皮肤下生效
+   *   3. 会话的 colorScheme —— 非 TUI 皮肤下用它
    *
    * 为什么窗格级优先：
    *   同一个窗口里开两个会话（比如一台测试机、一台生产机），
@@ -1313,15 +1314,16 @@ export class TerminalSession {
   schemeName() {
     const settings = getState().settings || {};
 
-    if (settings.theme === 'tui') {
-      /*
-       * TUI 主题下：窗格配色 > 全局配色 > green。
-       * 返回的是调色板键名，供 paletteOf() 查表。
-       */
-      const paneScheme = this.session.tuiScheme;
-      if (paneScheme) return paneScheme;
-      return settings.tuiScheme || 'green';
-    }
+    /*
+     * 窗格配色优先，和 theme 无关。
+     *
+     * 以前窗格配色只在 tui 皮肤下生效，其它皮肤下 Alt+T 仍然 toast
+     * 「窗格配色:琥珀色」，屏幕却一点没变 —— 看起来就是快捷键失效。
+     */
+    const paneScheme = this.session.tuiScheme;
+    if (paneScheme) return paneScheme;
+
+    if (settings.theme === 'tui') return settings.tuiScheme || 'green';
 
     return this.session.colorScheme || 'traditional';
   }
@@ -1329,16 +1331,19 @@ export class TerminalSession {
   /**
    * 切皮肤时立即刷新配色（xterm 支持运行时改 theme）。
    *
-   * 两条查表路径：
-   *   TUI 主题 → TUI_PALETTES[scheme]（每种配色一套 16 色）
-   *   其它主题 → COLOR_SCHEMES[scheme].theme（会话自己的配色）
+   * 查表只看 schemeName() 给的是哪一类名字：
+   *   窗格配色（Alt+T 设的）→ TUI_PALETTES[scheme]
+   *   会话配色 → COLOR_SCHEMES[scheme].theme
+   *
+   * 以前这里按 settings.theme 分支，非 tui 皮肤下窗格配色永远被
+   * 会话配色盖掉，Alt+T 就没有任何视觉效果。
    */
   applyScheme() {
     if (!this.term) return;
     const name = this.schemeName();
     const settings = getState().settings || {};
 
-    if (settings.theme === 'tui') {
+    if (settings.theme === 'tui' || this.session.tuiScheme) {
       this.term.options.theme = TUI_PALETTES[name] || TUI_PALETTES.green;
     } else {
       this.term.options.theme = themeOf(name);
