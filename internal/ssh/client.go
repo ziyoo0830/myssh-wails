@@ -195,6 +195,31 @@ func (f *FileKnownHosts) Save(id string, host KnownHost) error {
 
 	data := f.load()
 	data.Hosts[id] = host
+	return f.write(data)
+}
+
+// List 返回全部记录（"host:port" → 记录），供主机密钥管理器展示。
+func (f *FileKnownHosts) List() map[string]KnownHost {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.load().Hosts
+}
+
+// Delete 删掉一条记录；记录不存在也算成功（幂等），方便重复点击。
+func (f *FileKnownHosts) Delete(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	data := f.load()
+	if _, ok := data.Hosts[id]; !ok {
+		return nil
+	}
+	delete(data.Hosts, id)
+	return f.write(data)
+}
+
+// write 把整张表原子写回磁盘（调用方需已持锁）。
+func (f *FileKnownHosts) write(data knownHostsFile) error {
 	payload, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return err

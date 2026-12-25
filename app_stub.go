@@ -6,6 +6,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"myssh-wails/internal/ssh"
 	"myssh-wails/internal/store"
 )
 
@@ -64,11 +65,17 @@ func (a *App) readClipboardInternal() (string, error) {
 /* ---------------- 主机密钥 ---------------- */
 
 func (a *App) listKnownHostsInternal() (interface{}, error) {
-	// TODO: 接入 internal/store 的 known_hosts
-	return []interface{}{}, nil
+	/*
+	 * 主机密钥管理器。数据源必须和 SSH 连接用的是同一个文件，
+	 * 否则用户在这里删掉的记录，下次连接时又“复活”了。
+	 */
+	kh := ssh.NewFileKnownHosts(ssh.DefaultKnownHostsPath())
+	return map[string]interface{}{"hosts": kh.List()}, nil
 }
 
 func (a *App) deleteKnownHostInternal(host string) error {
-	// TODO: 接入 internal/store 的 known_hosts
-	return nil
+	if host == "" {
+		return fmt.Errorf("缺少主机标识")
+	}
+	return ssh.NewFileKnownHosts(ssh.DefaultKnownHostsPath()).Delete(host)
 }
