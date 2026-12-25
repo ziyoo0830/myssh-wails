@@ -29,12 +29,12 @@ import (
 
 /* fakeRunner 记录收到的命令和 stdin，模拟远端执行 */
 type fakeRunner struct {
-	mu      sync.Mutex
-	cmd     string
-	stdin   []byte
-	result  *ssh.ExecResult
-	err     error
-	calls   int
+	mu     sync.Mutex
+	cmd    string
+	stdin  []byte
+	result *ssh.ExecResult
+	err    error
+	calls  int
 }
 
 func (f *fakeRunner) Exec(_ context.Context, cmd string, stdin io.Reader) (*ssh.ExecResult, error) {
@@ -280,4 +280,23 @@ func tailStr(s string, n int) string {
 		return s
 	}
 	return "…" + s[len(s)-n:]
+}
+
+/*
+ * SFTP 不展开 ~，必须在传之前自己拼成绝对路径。
+ * 拼错的后果不是报错，是在远端当前目录下真建一个名叫 "~" 的目录 ——
+ * 用户以为传到了家目录，实际多了一层，很难察觉。
+ */
+func TestJoinHomeExpandsTilde(t *testing.T) {
+	cases := []struct{ home, remote, want string }{
+		{"/home/omm", "~/a.txt", "/home/omm/a.txt"},
+		{"/home/omm", "~", "/home/omm"},
+		{"/home/omm", "~/sub/dir/a.txt", "/home/omm/sub/dir/a.txt"},
+		{"/root", "~/.ssh/config", "/root/.ssh/config"},
+	}
+	for _, c := range cases {
+		if got := joinHome(c.home, c.remote); got != c.want {
+			t.Errorf("joinHome(%q, %q) = %q, 期望 %q", c.home, c.remote, got, c.want)
+		}
+	}
 }

@@ -109,6 +109,14 @@ export function handleShortcut(event) {
     if (term && term.paneId) {
       const scheme = cyclePaneScheme(term);
       toast('窗格配色:' + labelOf(scheme));
+      /*
+       * 补回焦点。
+       *
+       * setSettings → emit → React 重渲染，xterm 的隐藏 textarea
+       * 在重挂载过程中会丢焦点，之后打字没反应，看起来像卡死。
+       * 配色改完立刻聚焦回去，用户感觉不到这一步。
+       */
+      term.focus();
     } else {
       const scheme = cycleTuiScheme();
       toast('TUI 配色：' + labelOf(scheme));

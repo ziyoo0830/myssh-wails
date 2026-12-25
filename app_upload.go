@@ -399,6 +399,32 @@ func uploadOneFileSFTP(pane sftpRunner, local, remote string) (int64, error) {
 }
 
 /*
+ * expandTilde 把开头的 ~ 展开成远端家目录。
+ *
+ * SFTP 协议不做 shell 展开：pathpkg.Dir("~/a.txt") 得到 "~"，
+ * 接着 MkdirAll("~") 会在远端 cwd 下真建一个名叫 "~" 的目录，
+ * 文件也塞进去 —— 用户以为传到了家目录，实际多了一层 ~。
+ *
+ * Getwd() 返回登录后的初始目录，也就是家目录。
+ * 拿不到就原样返回，交给调用方报错，不猜。
+ */
+func expandTilde(client *sftp.Client, remote string) string {
+	if remote != "~" && !strings.HasPrefix(remote, "~/") {
+		return remote
+	}
+	home, err := client.Getwd()
+	if err != nil || home == "" {
+		return remote
+	}
+	return joinHome(home, remote)
+}
+
+/* joinHome 是 expandTilde 的纯逻辑部分，单独拿出来好测。 */
+func joinHome(home, remote string) string {
+	return pathpkg.Join(home, strings.TrimPrefix(strings.TrimPrefix(remote, "~"), "/"))
+}
+
+/*
  * uploadWithClient 用已有的 SFTP client 传一个文件。
  *
  * 拆出来是为了让多文件上传复用同一个 client：
@@ -419,6 +445,8 @@ func uploadWithClient(client *sftp.Client, local, remote string) (int64, error) 
 	if info.IsDir() {
 		return 0, fmt.Errorf("%s 是目录，暂不支持", local)
 	}
+
+	remote = expandTilde(client, remote)
 
 	// SFTP 的路径分隔符统一用 /，path 包按 POSIX 规则处理，和远端一致。
 	if dir := pathpkg.Dir(remote); dir != "" && dir != "/" && dir != "." {

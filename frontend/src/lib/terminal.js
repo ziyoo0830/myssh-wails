@@ -1343,11 +1343,34 @@ export class TerminalSession {
     const name = this.schemeName();
     const settings = getState().settings || {};
 
+    let theme;
     if (settings.theme === 'tui' || this.session.tuiScheme) {
-      this.term.options.theme = TUI_PALETTES[name] || TUI_PALETTES.green;
+      theme = TUI_PALETTES[name] || TUI_PALETTES.green;
     } else {
-      this.term.options.theme = themeOf(name);
+      theme = themeOf(name);
     }
+    this.term.options.theme = theme;
+    /*
+     * 宿主容器底色跟随终端背景。
+     *
+     * xterm 只把字符网格铺满，网格除不尽容器时右侧/底部会剩几像素，
+     * 露出 .term-host 的 #000 底色 —— macos 配色（#1c1c1e）下就是一条黑缝。
+     * .pane 一起涂，它是 .term-host 的父级，两层都得同色才不留边。
+     *
+     * 首次挂载时 element 可能还没进 DOM，延一帧重试一次。
+     */
+    const paintHost = (retry) => {
+      const el = this.term && this.term.element;
+      if (!el || !el.parentElement) {
+        if (retry) requestAnimationFrame(() => paintHost(false));
+        return;
+      }
+      if (!theme.background) return;
+      el.parentElement.style.background = theme.background;
+      const pane = el.closest('.pane');
+      if (pane) pane.style.background = theme.background;
+    };
+    paintHost(true);
   }
 
   handleStatus(msg) {
