@@ -8,13 +8,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ESBUILD_PATH =
-  process.env.ESBUILD_PATH ||
-  'D:/deepseek-harness/default-workspace/myssh/node_modules/esbuild/lib/main.js';
-const { build } = await import(`file://${ESBUILD_PATH}`);
-
+/*
+ * esbuild 解析顺序：
+ *   1. ESBUILD_PATH 环境变量（跨机器/特殊布局时手动指定）
+ *   2. 项目自己的 frontend/node_modules（npm install 后即有）
+ *   3. 老的 Windows 绝对路径（历史遗留，仅在该机可用）
+ *
+ * 之前只写死第 3 项，Linux 上直接 ERR_MODULE_NOT_FOUND，
+ * 结果前端改了源码却打不出新包 —— exe 里嵌的一直是旧 main.js。
+ */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fe = path.join(root, 'frontend');
+
+function resolveEsbuild() {
+  const candidates = [
+    process.env.ESBUILD_PATH,
+    path.join(fe, 'node_modules/esbuild/lib/main.js'),
+    'D:/deepseek-harness/default-workspace/myssh/node_modules/esbuild/lib/main.js',
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  throw new Error(
+    '找不到 esbuild，试过:\n  ' + candidates.join('\n  ') +
+    '\n先在 frontend/ 里跑 npm install，或设 ESBUILD_PATH'
+  );
+}
+
+const ESBUILD_PATH = resolveEsbuild();
+const { build } = await import(`file://${ESBUILD_PATH}`);
+
 const out = path.join(fe, 'dist');
 
 fs.mkdirSync(out, { recursive: true });
